@@ -11,4 +11,10 @@ public interface ContainerScreenAccessor {
 
     @Accessor("imageHeight")
     int hontun$imageHeight();
+
+    @Accessor("leftPos")
+    int hontun$leftPos();
+
+    @Accessor("topPos")
+    int hontun$topPos();
 }

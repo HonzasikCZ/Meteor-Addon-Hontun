@@ -242,6 +242,10 @@ public final class ServerSoftware {
     private static final String CFG_SAMPLE = "server.properties hide-online-players (default false, shows it) and 13 or more players online; spigot.yml settings.sample-count (default 12) can be raised on Spigot and Paper to look the same";
     private static final String CFG_PING_VELOCITY = "velocity.toml [ping-passthrough] version (default false, shows it); Velocity-CTD and VeloFlame build it from [advanced] fallback-version-ping and custom-brand-proxy";
     private static final String CFG_PING_BUNGEE = "BungeeCord config.yml listeners[].ping_passthrough (default false, shows it)";
+    private static final String CFG_NCX_BRAND = "NullCordX/config.yml f3-brand-name (default \"NullCordX\", shows it)";
+    private static final String CFG_NCX_PING = "NullCordX/motd.yml motd.mode (default custom-cache, which ignores ping_passthrough) and motd.custom.name (default \"NullCordX\", shows it)";
+    private static final String CFG_NCX_MOTD = "NullCordX/motd.yml motd.custom.motd (default \"NullCordX\" then \"YourNetwork motd.\", shows it) with motd.mode custom-cache (default)";
+    private static final String CFG_NCX_LIMBO = "NullCordX/antibot.yml: every new player is checked once (connect-to-filter-only-on-attack.enabled default false) and ignored-ips (default 127.0.0.1/24 and 172.18.0.1/24) skip the check; the world's brand is NullCordX/config.yml f3-brand-name";
     private static final String CFG_ALT_KEEPALIVE = "purpur.yml settings.use-alternate-keepalive (Purpur default false; Plazma and DivineMC default true)";
     private static final String CFG_SONAR_NAME = "Sonar config verification.cached-username (default \"Sonar\", shows it)";
     private static final String CFG_NANO_TAB = "NanoLimbo settings.yml playerList.enable (default true, shows it)";
@@ -1105,7 +1109,7 @@ public final class ServerSoftware {
             if (packet instanceof ClientboundLoginFinishedPacket finished) {
                 selfProfile = finished.gameProfile() == null ? null : finished.gameProfile().id();
                 String got = finished.gameProfile() == null ? null : finished.gameProfile().name();
-                String own = MCUtil.MC.getUser() == null ? null : MCUtil.MC.getUser().getName();
+                String own = ScanTarget.ownName();
                 profileRenamed = got != null && own != null && !got.equalsIgnoreCase(own) ? (got.length() > 32 ? got.substring(0, 32) : got) : null;
                 UUID session = finished.sessionId();
                 zeroSession = session == null || (session.getMostSignificantBits() == 0 && session.getLeastSignificantBits() == 0);
@@ -2129,11 +2133,24 @@ public final class ServerSoftware {
 
     public static void tick() {
         net.minecraft.client.player.LocalPlayer me = MCUtil.MC.player;
-        if (me == null) return;
+        double px, pz;
+        boolean riding;
+        ClientLevel level = null;
+        if (me != null) {
+            px = me.getX();
+            pz = me.getZ();
+            riding = me.isPassenger();
+            level = MCUtil.MC.level;
+        } else {
+            ScanTarget scout = ScanTarget.detached();
+            if (scout == null || !scout.positioned()) return;
+            px = scout.x();
+            pz = scout.z();
+            riding = false;
+        }
         long now = System.currentTimeMillis();
-        ClientLevel level = MCUtil.MC.level;
         if (level != null) checkWorld(level, now);
-        if (me.isPassenger()) return;
+        if (riding) return;
         synchronized (JOIN) {
             if (positionsApplied > positionsSeen || (positionsApplied < positionsSeen && now - positionSeenAt > PASSENGER_WINDOW_MS)) {
                 positionsApplied = positionsSeen;
@@ -2144,7 +2161,7 @@ public final class ServerSoftware {
                 if (epoch > positionsApplied) break;
                 Object[] spawn = trackedSpawns.poll();
                 if (epoch < positionsApplied || epoch == placeholderEpoch) continue;
-                double dx = (double) spawn[1] - me.getX(), dz = (double) spawn[2] - me.getZ();
+                double dx = (double) spawn[1] - px, dz = (double) spawn[2] - pz;
                 double distance = Math.sqrt(dx * dx + dz * dz);
                 if (distance > reach) continue;
                 trackedMobs++;
@@ -2159,7 +2176,7 @@ public final class ServerSoftware {
                 if (spawn[6] != null) break;
                 int epoch = (int) spawn[7];
                 if (epoch > positionsApplied) continue;
-                double dx = (double) spawn[1] - me.getX(), dz = (double) spawn[2] - me.getZ();
+                double dx = (double) spawn[1] - px, dz = (double) spawn[2] - pz;
                 double distance = Math.sqrt(dx * dx + dz * dz);
                 boolean stale = epoch < positionsApplied || epoch == placeholderEpoch || distance > reach;
                 spawn[6] = stale || now - (long) spawn[4] > PASSENGER_WINDOW_MS ? -1.0 : distance;
@@ -2283,7 +2300,7 @@ public final class ServerSoftware {
             }
         } catch (Throwable ignored) {
         }
-        ServerData data = MCUtil.MC.getCurrentServer();
+        ServerData data = ScanTarget.currentServer();
         if (data != null && data.version != null && data.state() == ServerData.State.SUCCESSFUL) {
             s.pingSeen = strip(data.version.getString(), "ping version name");
             s.pingProtocol = data.protocol;
@@ -2300,7 +2317,7 @@ public final class ServerSoftware {
         if (!VfpBridge.available()) return nativeProtocol();
         int target = VfpBridge.idOf(VfpBridge.current());
         if (target > 0) return target;
-        ServerData data = MCUtil.MC.getCurrentServer();
+        ServerData data = ScanTarget.currentServer();
         if (data != null && data.state() == ServerData.State.SUCCESSFUL && data.protocol > 0) return data.protocol;
         return nativeProtocol();
     }
@@ -2594,7 +2611,7 @@ public final class ServerSoftware {
             floatSpeed = speedFloat;
         }
 
-        String rawBrand = brandFirst == null ? (conn == null ? null : conn.serverBrand()) : brandFirst;
+        String rawBrand = brandFirst == null ? (conn == null ? ScanTarget.detachedBrand() : conn.serverBrand()) : brandFirst;
         String brand = strip(rawBrand, "server brand");
         String backendBrand = brand;
         String proxy = null;
@@ -2623,6 +2640,10 @@ public final class ServerSoftware {
                     proxy = appendProxy(proxy, "Velocity");
                     backendBrand = backendBrand.substring(0, backendBrand.length() - " (Velocity)".length()).trim();
                     ev.add(new Evidence("brand", "\"" + brand + "\" is Velocity's rewrite of the backend brand", Family.UNKNOWN, 0));
+                } else if (backendBrand.contains(" <- ") && backendBrand.substring(0, backendBrand.indexOf(" <- ")).trim().equalsIgnoreCase("NullCordX")) {
+                    proxy = appendProxy(proxy, "NullCordX");
+                    backendBrand = backendBrand.substring(backendBrand.indexOf(" <- ") + 4).trim();
+                    ev.add(new Evidence("brand", "\"" + brand + "\" is NullCordX's rewrite of the backend brand", Family.UNKNOWN, 0).cfg(CFG_NCX_BRAND));
                 } else if (backendBrand.contains(" <- ")) {
                     String front = backendBrand.substring(0, backendBrand.indexOf(" <- ")).trim();
                     proxy = appendProxy(proxy, front.split("\\s+")[0]);
@@ -2640,13 +2661,14 @@ public final class ServerSoftware {
         boolean sectionSuffix = rawBrand != null && rawBrand.endsWith("§r")
                 && rawBrand.indexOf('§') == rawBrand.length() - 2;
 
-        ServerData data = MCUtil.MC.getCurrentServer();
+        ServerData data = ScanTarget.currentServer();
         String pingName = data != null && data.state() == ServerData.State.SUCCESSFUL && data.version != null ? data.version.getString() : null;
         if (pingName != null) {
-            String lower = pingName.toLowerCase(Locale.ROOT);
+            String lower = pingName.replaceAll("§.", "").toLowerCase(Locale.ROOT).trim();
             if (lower.startsWith("veloflame")) proxy = proxy == null ? "VeloFlame" : proxy;
             else if (lower.startsWith("velocity-ctd")) proxy = proxy == null ? "Velocity-CTD" : proxy;
             else if (lower.startsWith("velocity")) proxy = proxy == null ? "Velocity" : proxy;
+            else if (lower.startsWith("nullcordx")) proxy = proxy == null ? "NullCordX" : proxy;
             else if (lower.startsWith("bungeecord")) proxy = proxy == null ? "BungeeCord" : proxy;
             else if (lower.startsWith("waterfall")) proxy = proxy == null ? "Waterfall" : proxy;
             else if (lower.startsWith("gate ")) proxy = proxy == null ? "Gate" : proxy;
@@ -2858,6 +2880,12 @@ public final class ServerSoftware {
             ev.add(new Evidence("join", "default Velocity MOTD in the server-data packet", Family.UNKNOWN, 0)
                     .cfg("velocity.toml motd (default \"A Velocity Server\", shows it) and [ping-passthrough] description (default false)"));
         }
+        boolean ncxWorld = maxP == 1 && seed == 1L;
+        String pingMotd = data != null && data.state() == ServerData.State.SUCCESSFUL && data.motd != null ? strip(data.motd.getString(), "server list MOTD") : null;
+        if (pingMotd != null && pingMotd.contains("YourNetwork motd.") && pingMotd.toLowerCase(Locale.ROOT).contains("nullcordx")) {
+            proxy = proxy == null ? "NullCordX" : proxy;
+            ev.add(new Evidence("ping", "default NullCordX MOTD in the server list (\"YourNetwork motd.\")", Family.UNKNOWN, 0).cfg(CFG_NCX_MOTD));
+        }
         boolean v7Sample = data != null && Boolean.TRUE.equals(sampleV7.get(data));
         if (v7Sample) {
             if (("Velocity".equals(proxy) || "Velocity or Gate".equals(proxy)) && !linksEarly && clientSide < PROTO_1_21) proxy = "Velocity-CTD";
@@ -2886,7 +2914,7 @@ public final class ServerSoftware {
             if ((pingFlags & STATUS_FORGE_DATA) != 0) ev.add(new Evidence("ping", "server list advertises forgeData (Forge)", Family.FORGE, 2));
             if ((pingFlags & STATUS_MODDED) != 0) ev.add(new Evidence("ping", "server list says isModded (NeoForge)", Family.NEOFORGE, 2));
         }
-        boolean bungeeHint = proxy != null && (proxy.contains("BungeeCord") || proxy.contains("Waterfall"));
+        boolean bungeeHint = proxy != null && !ncxWorld && (proxy.contains("BungeeCord") || proxy.contains("Waterfall") || proxy.contains("NullCordX"));
         if (bungeeHint && configPhase && done && !limbo && !ConnectTracker.transfer() && serverData == 0 && System.currentTimeMillis() - doneAt > 2000) {
             ev.add(new Evidence("join", "no server data packet at all (BungeeCord swallows it)", Family.UNKNOWN, 0));
         }
@@ -2919,7 +2947,15 @@ public final class ServerSoftware {
         }
         if (done && !tabPattern.isEmpty()) {
             if (selfIn >= 2) {
-                ev.add(new Evidence("join", "you were added to the tab list twice at join (CraftBukkit/Spigot)", Family.BUKKIT, ownDataEarly ? 0 : 2, true));
+                boolean paperBackend = chatTypes.contains("paper:raw");
+                boolean bungeeFamily = channels.contains("bungeecord:main")
+                        || (proxy != null && (proxy.contains("BungeeCord") || proxy.contains("Waterfall") || proxy.contains("NullCordX")));
+                if (paperBackend && bungeeFamily && !ownDataEarly) {
+                    if (proxy == null || !proxy.contains("NullCordX")) proxy = "NullCordX";
+                    ev.add(new Evidence("join", "you were added to the tab list twice although a Paper backend adds you once, so the proxy re-sent your tab entry (NullCordX does this; stock BungeeCord and FlameCord do not)", Family.UNKNOWN, 0));
+                } else {
+                    ev.add(new Evidence("join", "you were added to the tab list twice at join (CraftBukkit/Spigot)", Family.BUKKIT, ownDataEarly ? 0 : 2, true));
+                }
             } else if (selfIn == 1 && tabPattern.charAt(0) == 'o') {
                 ev.add(new Evidence("join", "the tab list was sent before your own entry (vanilla/modded order)", Family.VANILLA, 2, true));
             } else if (selfIn == 1 && tabPattern.charAt(0) == 'S') {
@@ -3026,7 +3062,7 @@ public final class ServerSoftware {
 
         boolean beyondSpigot = farthest > SPIGOT_TRACK_LIMIT;
         boolean beyondPaper = farthest > PAPER_TRACK_LIMIT;
-        int trackRadius = MCUtil.MC.options == null ? view : Math.min(view, MCUtil.MC.options.renderDistance().get());
+        int trackRadius = Math.min(view, ScanTarget.renderDistance(view));
         boolean spigotRange = !beyondSpigot && trackRadius >= 4 && trackedCount >= 25 && farthest > 0 && farthest <= 52;
         if (beyondSpigot) {
             ev.add(new Evidence("entities", "a " + farthestType + " was sent " + Math.round(farthest) + " blocks away (beyond Spigot's default 48-block entity tracking"
@@ -3342,9 +3378,20 @@ public final class ServerSoftware {
                 ev.add(new Evidence("join", "first teleport id " + teleportId + " is random, not a counter (VeloFlame verification world)", Family.UNKNOWN, 0));
             }
         }
+        boolean ncxBrandWorld = "nullcordx".equals(brandLower);
+        boolean ncxLimbo = ncxWorld && !limboApi && !sonarLimbo && !veloflameLimbo;
+        if (ncxLimbo) {
+            ev.add(new Evidence("login", "max players 1 and hashed seed 1 in the login packet (NullCordX verification world)", Family.CUSTOM, 4));
+            if (ncxBrandWorld) {
+                ev.add(new Evidence("brand", "brand \"" + backendBrand + "\" with no backend after it (NullCordX's check world)", Family.UNKNOWN, 0).cfg(CFG_NCX_BRAND));
+            }
+            if (teleportId != Integer.MIN_VALUE && teleportId != 0 && teleportId != 1) {
+                ev.add(new Evidence("join", "first teleport id " + teleportId + " is random, not a counter (NullCordX verification world)", Family.UNKNOWN, 0));
+            }
+        }
         if (nanoTeleport) {
             ev.add(new Evidence("join", "your first teleport keeps the yaw relative (NanoLimbo)", Family.CUSTOM, 3));
-        } else if (tpGate && !veloflameLimbo && teleportId != Integer.MIN_VALUE && teleportId != 0 && teleportId != 1 && teleportId != 44) {
+        } else if (tpGate && !veloflameLimbo && !ncxLimbo && teleportId != Integer.MIN_VALUE && teleportId != 0 && teleportId != 1 && teleportId != 44) {
             ev.add(new Evidence("join", "first teleport id " + teleportId + " (Mojang's server code starts at 1)", Family.CUSTOM, 2));
         }
         if ("random".equals(kaIds)) {
@@ -3361,8 +3408,8 @@ public final class ServerSoftware {
             ev.add(new Evidence("login", (noLevels ? "empty dimension list" : "0 max players") + " in the login packet (custom server)", Family.CUSTOM, 1));
         }
 
-        if ("BungeeCord".equals(proxy) && maxP > 0) {
-            ev.add(new Evidence("login", "max players " + maxP + " (BungeeCord sends its tab size)", Family.UNKNOWN, 0)
+        if (("BungeeCord".equals(proxy) || "NullCordX".equals(proxy)) && maxP > 0 && !ncxLimbo) {
+            ev.add(new Evidence("login", "max players " + maxP + " (" + proxy + " sends its tab size)", Family.UNKNOWN, 0)
                     .cfg("BungeeCord config.yml listeners[].tab_size (default 60, shows it)"));
         }
 
@@ -3819,6 +3866,9 @@ public final class ServerSoftware {
             if (veloflameLimbo) {
                 software = "VeloFlame verification limbo";
                 notes.name("This is VeloFlame's antibot check world, the real server comes after the reconnect/transfer.", CFG_VF_LIMBO, "veloflame".equals(brandLower));
+            } else if (ncxLimbo) {
+                software = "NullCordX verification limbo";
+                notes.name("This is NullCordX's antibot check world. It kicks you to rejoin, and the real server comes after that.", CFG_NCX_LIMBO, ncxBrandWorld);
             } else if (sonarLimbo) {
                 software = "Sonar verification limbo";
                 notes.name("This is Sonar's antibot check world, the real server comes after you pass the verification.", sonarLogin ? null : CFG_SONAR_NAME, false);
@@ -3851,7 +3901,7 @@ public final class ServerSoftware {
                 String limboName = arrow < 0 ? "" : backendBrand.substring(arrow + 4).trim();
                 if (!limboName.isEmpty()) software = "LimboAPI (" + (limboName.length() > 32 ? limboName.substring(0, 32) : limboName) + ")";
             }
-            boolean lightweight = veloflameLimbo || sonarLimbo || (kind != null && LIMBO_SOFTWARE.contains(kind)) || "Limbo server".equals(software);
+            boolean lightweight = veloflameLimbo || ncxLimbo || sonarLimbo || (kind != null && LIMBO_SOFTWARE.contains(kind)) || "Limbo server".equals(software);
             notes.add("Not built on Mojang's server code: " + (lightweight ? "a lightweight limbo/lobby server."
                     : "Pumpkin".equals(kind) ? "a from-scratch full server." : "a from-scratch server implementation."));
         } else if (family == Family.MODDED_BUKKIT) {
@@ -3925,7 +3975,7 @@ public final class ServerSoftware {
 
     public static String debugState() {
         String beOrder = BlockEntityOrder.debug();
-        ServerData current = MCUtil.MC.getCurrentServer();
+        ServerData current = ScanTarget.currentServer();
         Integer status = current == null ? null : statusFlags.get(current);
         synchronized (JOIN) {
             return "backend=" + backendProtocol() + " core=" + coreVersion + " packsEmpty=" + (knownPacksReceived ? knownPacksEmpty : "none")
@@ -4041,9 +4091,10 @@ public final class ServerSoftware {
     }
 
     private static String pingConfig(String pingName) {
-        String lower = pingName.toLowerCase(Locale.ROOT).trim();
+        String lower = pingName.replaceAll("§.", "").toLowerCase(Locale.ROOT).trim();
         if (lower.startsWith("gate ") || lower.contains(" arclight/")) return null;
         if (lower.startsWith("velocity") || lower.startsWith("veloflame")) return CFG_PING_VELOCITY;
+        if (lower.startsWith("nullcordx")) return CFG_NCX_PING;
         if (lower.startsWith("bungeecord") || lower.startsWith("waterfall")) return CFG_PING_BUNGEE;
         String first = lower.split("\\s+")[0];
         return switch (first) {

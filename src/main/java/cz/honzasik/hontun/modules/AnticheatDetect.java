@@ -5,6 +5,7 @@ import com.mojang.brigadier.tree.CommandNode;
 import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.commands.AnticheatProbe;
 import cz.honzasik.hontun.utils.Oversize;
+import cz.honzasik.hontun.utils.ScanTarget;
 import meteordevelopment.meteorclient.events.game.GameJoinedEvent;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
@@ -53,6 +54,7 @@ public class AnticheatDetect extends Module {
     private static final int MAX_CHANNEL_HITS = 256;
     public static final String OVERSIZE_CHANNELS = "anticheat channel not counted (over " + MAX_CHANNEL_HITS + ")";
     private static final int INTAVE_MASK = 0xF5550000;
+    private static final int KRATOS_MASK = 0x4B520000;
     private static final int VULCAN_COUNTER = -32347;
     private static final int KARHU_TRANSACTION = -32767;
     private static final int PLEDGE_START = -3000;
@@ -93,19 +95,22 @@ public class AnticheatDetect extends Module {
         Map.entry("totemguard", "TotemGuard"),
         Map.entry("fairplay", "FairPlay"),
         Map.entry("cultac", "CultAC"),
-        Map.entry("realac", "RealAC"));
+        Map.entry("realac", "RealAC"),
+        Map.entry("kratos", "Kratos"),
+        Map.entry("sonar", "Sonar"));
 
-    private static final Map<String, Set<String>> FINGERPRINTS = Map.of(
-        "Grim", Set.of("Grim"),
-        "Vulcan", Set.of("Vulcan", "Old Vulcan"),
-        "Polar", Set.of("Polar"),
-        "Intave", Set.of("Intave"),
-        "Matrix", Set.of("Matrix"),
-        "Karhu", Set.of("Karhu"),
-        "Verus", Set.of("Verus"),
-        "Grizzly", Set.of("Grizzly"),
-        "FairPlay", Set.of("Grim", "FairPlay"),
-        "Spartan", Set.of("Spartan"));
+    private static final Map<String, Set<String>> FINGERPRINTS = Map.ofEntries(
+        Map.entry("Grim", Set.of("Grim")),
+        Map.entry("Vulcan", Set.of("Vulcan", "Old Vulcan")),
+        Map.entry("Polar", Set.of("Polar")),
+        Map.entry("Intave", Set.of("Intave")),
+        Map.entry("Matrix", Set.of("Matrix")),
+        Map.entry("Karhu", Set.of("Karhu")),
+        Map.entry("Verus", Set.of("Verus")),
+        Map.entry("Grizzly", Set.of("Grizzly")),
+        Map.entry("FairPlay", Set.of("Grim", "FairPlay")),
+        Map.entry("Spartan", Set.of("Spartan")),
+        Map.entry("Kratos", Set.of("Kratos")));
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
 
@@ -171,7 +176,7 @@ public class AnticheatDetect extends Module {
     }
 
     public static String address() {
-        ServerData server = Minecraft.getInstance().getCurrentServer();
+        ServerData server = ScanTarget.currentServer();
         if (server == null || server.ip == null) return null;
         try {
             return ServerAddress.parseString(server.ip).getHost();
@@ -220,6 +225,7 @@ public class AnticheatDetect extends Module {
         int f = t[0];
 
         if (address != null && address.toLowerCase(Locale.ROOT).endsWith("hypixel.net")) return "Watchdog";
+        if (kratosRange(t)) return "Kratos";
 
         boolean same = true;
         for (int x : d) {
@@ -285,6 +291,13 @@ public class AnticheatDetect extends Module {
         return true;
     }
 
+    private static boolean kratosRange(int[] ids) {
+        for (int id : ids) {
+            if ((id & 0xFFFF0000) != KRATOS_MASK) return false;
+        }
+        return true;
+    }
+
     private static boolean spartanCycle(List<Integer> ids, int count) {
         for (int i = 0; i < count; i++) {
             int id = ids.get(i);
@@ -327,21 +340,23 @@ public class AnticheatDetect extends Module {
         private final boolean rotationOnly;
         private final boolean delta;
         private final boolean intavePing;
+        private final boolean kratosPing;
         private boolean velocity;
         private boolean entity;
 
-        private Setback(long at, Vec3 pos, boolean rotationOnly, boolean delta, boolean intavePing) {
+        private Setback(long at, Vec3 pos, boolean rotationOnly, boolean delta, boolean intavePing, boolean kratosPing) {
             this.at = at;
             this.pos = pos;
             this.rotationOnly = rotationOnly;
             this.delta = delta;
             this.intavePing = intavePing;
+            this.kratosPing = kratosPing;
         }
 
         private String label() {
             if (!rotationOnly) return null;
             if (entity && !delta) return "CultAC";
-            if (velocity && !delta) return intavePing ? "Intave" : "Grim";
+            if (velocity && !delta) return intavePing ? "Intave" : kratosPing ? "Kratos" : "Grim";
             if (delta && !velocity) return "Intave";
             return null;
         }
@@ -377,7 +392,10 @@ public class AnticheatDetect extends Module {
 
         @EventHandler(priority = EventPriority.HIGHEST)
         private void onPacketReceive(PacketEvent.Receive event) {
-            Packet<?> packet = event.packet;
+            observe(event.packet);
+        }
+
+        public void observe(Packet<?> packet) {
             if (packet instanceof ClientboundPingPacket ping) {
                 onPing(ping.getId());
             } else if (packet instanceof ClientboundPlayerPositionPacket position) {
@@ -454,6 +472,13 @@ public class AnticheatDetect extends Module {
                 shown = k;
             }
             module.report(v);
+        }
+
+        public void reset() {
+            synchronized (lock) {
+                clear();
+                inPlay = false;
+            }
         }
 
         public void onPluginScan(List<String> anticheats) {
@@ -556,9 +581,8 @@ public class AnticheatDetect extends Module {
         }
 
         private void scanCommands() {
-            ClientPacketListener conn = Minecraft.getInstance().getConnection();
-            if (conn == null) return;
-            CommandDispatcher<?> dispatcher = conn.getCommands();
+            CommandDispatcher<?> dispatcher = ScanTarget.currentCommands();
+            if (dispatcher == null) return;
             synchronized (lock) {
                 if (!inPlay || relogin || dispatcher == tree) return;
             }
@@ -608,7 +632,8 @@ public class AnticheatDetect extends Module {
                     return;
                 }
                 pending = new Setback(now, p.change().position(), p.relatives().equals(ROTATION_ONLY),
-                    p.change().deltaMovement().lengthSqr() > 1.0E-8, pinged && (lastPing & 0xFFFF0000) == INTAVE_MASK);
+                    p.change().deltaMovement().lengthSqr() > 1.0E-8, pinged && (lastPing & 0xFFFF0000) == INTAVE_MASK,
+                    pinged && (lastPing & 0xFFFF0000) == KRATOS_MASK);
             }
         }
 
@@ -686,6 +711,7 @@ public class AnticheatDetect extends Module {
 
             String guess = refine(ids, guess(ids, address));
             boolean masked = "Intave".equals(guess) && ids.size() >= GUESS_PINGS && (ids.get(0) & 0xFFFF0000) == INTAVE_MASK;
+            boolean kmask = "Kratos".equals(guess) && ids.size() >= GUESS_PINGS && (ids.get(0) & 0xFFFF0000) == KRATOS_MASK;
             boolean cycle = "Spartan".equals(guess);
             boolean broke = false;
             int brokeAt = -1;
@@ -693,6 +719,7 @@ public class AnticheatDetect extends Module {
                 int last = ids.get(GUESS_PINGS - 1) - ids.get(GUESS_PINGS - 2);
                 for (int i = GUESS_PINGS; i < ids.size(); i++) {
                     boolean off = masked ? (ids.get(i) & 0xFFFF0000) != INTAVE_MASK
+                        : kmask ? (ids.get(i) & 0xFFFF0000) != KRATOS_MASK
                         : cycle ? !spartanCycle(ids.subList(i - 1, i + 1), 2)
                         : ids.get(i) - ids.get(i - 1) != last;
                     if (off) {
@@ -719,6 +746,10 @@ public class AnticheatDetect extends Module {
                 if (broke) check = "ping " + brokeAt + " is outside Intave's 0xF555 ID range";
                 else if (confirmed) check = "pings 6-8 stay in Intave's 0xF555 ID range";
                 else check = "waiting for pings 6-8 to stay in Intave's 0xF555 ID range";
+            } else if (kmask) {
+                if (broke) check = "ping " + brokeAt + " is outside Kratos's 0x4B52 ID range";
+                else if (confirmed) check = "pings 6-8 stay in Kratos's 0x4B52 ID range";
+                else check = "waiting for pings 6-8 to stay in Kratos's 0x4B52 ID range";
             } else {
                 String lastStep = step((long) ids.get(GUESS_PINGS - 1) - ids.get(GUESS_PINGS - 2));
                 if (broke) check = "ping " + brokeAt + " breaks the " + lastStep + " step";

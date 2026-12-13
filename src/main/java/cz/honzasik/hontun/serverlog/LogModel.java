@@ -16,7 +16,7 @@ import java.util.TreeSet;
 import java.util.function.Function;
 
 public final class LogModel {
-    public static final int FORMAT = 1;
+    public static final int FORMAT = 2;
     public static final int MAX_VISITS = 200;
     public static final int MAX_PLAYERS = 50;
     public static final int MAX_PINGS = 40;
@@ -26,6 +26,8 @@ public final class LogModel {
     public static final int MAX_HOPS = 100;
     public static final int MAX_LIST = 64;
     public static final int MAX_TEXT = 200;
+    public static final int MAX_SHOTS = 20;
+    public static final int MAX_TOTAL_SHOTS = 400;
 
     public static final String JOIN = "join";
     public static final String TRANSFER = "transfer";
@@ -80,7 +82,47 @@ public final class LogModel {
                            String anticheat, String anticheatConfidence, String anticheatSource, boolean anticheatNone,
                            String world, List<String> levels, int maxPlayers, int viewDistance, int simulationDistance,
                            int secureChat, int hardcore, List<String> plugins, List<String> players, List<Pack> packs,
-                           int cookies, int channels) {}
+                           int cookies, int channels, List<String> channelNames, List<String> cookieNames) {}
+
+    public record Shot(long at, long firstAt, boolean bot, String note,
+                       String software, String family, String confidence, String nameOrigin, String brand,
+                       String proxy, boolean proxyKnown, boolean rewritesBrand,
+                       String version, String versionWhy, boolean versionExact,
+                       String anticheat, String anticheatConfidence, String anticheatSource,
+                       String world, List<String> levels, int maxPlayers, int viewDistance, int simulationDistance,
+                       int secureChat, int hardcore, List<String> plugins, long pluginsAt, List<String> players,
+                       List<Pack> packs, int cookies, int channels, List<String> channelNames, List<String> cookieNames) {
+
+        static Shot from(ServerEntry e, long at, boolean bot, String note) {
+            return new Shot(at, at, bot, note, e.software, e.family, e.confidence, e.nameOrigin, e.brand,
+                    e.proxy, e.proxyKnown, e.rewritesBrand, e.version, e.versionWhy, e.versionExact,
+                    e.anticheat, e.anticheatConfidence, e.anticheatSource, e.world, e.levels, e.maxPlayers,
+                    e.viewDistance, e.simulationDistance, e.secureChat, e.hardcore, e.plugins, e.pluginsAt,
+                    e.players, e.packs, e.cookies, e.channels, e.channelNames, e.cookieNames);
+        }
+
+        Shot extend(Shot next) {
+            return new Shot(Math.max(at, next.at), Math.min(firstAt, next.firstAt), bot || next.bot,
+                    next.note.isBlank() ? note : next.note, next.software, next.family, next.confidence, next.nameOrigin,
+                    next.brand, next.proxy, next.proxyKnown, next.rewritesBrand, next.version, next.versionWhy,
+                    next.versionExact, next.anticheat, next.anticheatConfidence, next.anticheatSource, next.world,
+                    next.levels, next.maxPlayers, next.viewDistance, next.simulationDistance, next.secureChat,
+                    next.hardcore, next.plugins, Math.max(pluginsAt, next.pluginsAt), next.players, next.packs,
+                    next.cookies, next.channels, next.channelNames, next.cookieNames);
+        }
+
+        boolean sameData(Shot o) {
+            return software.equals(o.software) && family.equals(o.family) && confidence.equals(o.confidence)
+                    && nameOrigin.equals(o.nameOrigin) && brand.equals(o.brand) && proxy.equals(o.proxy)
+                    && proxyKnown == o.proxyKnown && rewritesBrand == o.rewritesBrand && version.equals(o.version)
+                    && versionWhy.equals(o.versionWhy) && versionExact == o.versionExact && anticheat.equals(o.anticheat)
+                    && anticheatConfidence.equals(o.anticheatConfidence) && anticheatSource.equals(o.anticheatSource)
+                    && world.equals(o.world) && levels.equals(o.levels) && maxPlayers == o.maxPlayers
+                    && viewDistance == o.viewDistance && simulationDistance == o.simulationDistance
+                    && secureChat == o.secureChat && hardcore == o.hardcore && plugins.equals(o.plugins)
+                    && packs.equals(o.packs);
+        }
+    }
 
     public static final class ServerEntry {
         public int index;
@@ -113,12 +155,24 @@ public final class LogModel {
         public List<Pack> packs = List.of();
         public int cookies;
         public int channels;
+        public List<String> channelNames = List.of();
+        public List<String> cookieNames = List.of();
+        public List<Shot> history = List.of();
         public long firstSeen;
         public long lastSeen;
         public int visits;
 
         public String label() {
             return "Server " + index;
+        }
+
+        public int shotCount() {
+            return Math.max(1, history.size());
+        }
+
+        public Shot shotAt(int at) {
+            if (history.isEmpty()) return Shot.from(this, lastSeen > 0 ? lastSeen : firstSeen, false, "");
+            return history.get(Math.max(0, Math.min(at, history.size() - 1)));
         }
 
         public ServerEntry copy() {
@@ -153,6 +207,9 @@ public final class LogModel {
             e.packs = packs;
             e.cookies = cookies;
             e.channels = channels;
+            e.channelNames = channelNames;
+            e.cookieNames = cookieNames;
+            e.history = history;
             e.firstSeen = firstSeen;
             e.lastSeen = lastSeen;
             e.visits = visits;
@@ -164,6 +221,7 @@ public final class LogModel {
         public long start;
         public long end;
         public boolean open;
+        public boolean bot;
         public String note = "";
         public List<String> notes = List.of();
         public List<Hop> hops = List.of();
@@ -198,6 +256,7 @@ public final class LogModel {
             v.start = start;
             v.end = end;
             v.open = open;
+            v.bot = bot;
             v.note = note;
             v.notes = List.copyOf(notes);
             v.hops = List.copyOf(hops);
@@ -344,6 +403,10 @@ public final class LogModel {
         }
 
         public void startVisit(long at, String note) {
+            startVisit(at, note, false);
+        }
+
+        public void startVisit(long at, String note, boolean bot) {
             if (active != null) endVisit(at);
             hadVisits = !visits.isEmpty();
             seen(at);
@@ -351,6 +414,7 @@ public final class LogModel {
             active.start = at;
             active.end = at;
             active.open = true;
+            active.bot = bot;
             active.note = clip(note);
             active.notes = List.copyOf(pending);
             pending.clear();
@@ -396,10 +460,48 @@ public final class LogModel {
             if (active == null) return;
             touch(at);
             settle();
+            capture(active.end, active.bot, active.note);
             active.open = false;
             active = null;
             states.clear();
             counted.clear();
+        }
+
+        private void capture(long at, boolean bot, String note) {
+            Set<ServerEntry> done = new HashSet<>();
+            for (HopState h : states) {
+                ServerEntry e = h == null ? null : h.entry;
+                if (e == null || !done.add(e)) continue;
+                Shot shot = Shot.from(e, at, bot, clip(note));
+                List<Shot> next = new ArrayList<>(e.history);
+                if (!next.isEmpty() && next.get(0).sameData(shot)) next.set(0, next.get(0).extend(shot));
+                else next.add(0, shot);
+                while (next.size() > MAX_SHOTS) next.remove(next.size() - 1);
+                e.history = List.copyOf(next);
+            }
+            enforceShotBudget();
+        }
+
+        private void enforceShotBudget() {
+            int total = 0;
+            for (ServerEntry e : servers) total += e.history.size();
+            while (total > MAX_TOTAL_SHOTS) {
+                ServerEntry victim = null;
+                long oldest = Long.MAX_VALUE;
+                for (ServerEntry e : servers) {
+                    if (e.history.size() <= 1) continue;
+                    long at = e.history.get(e.history.size() - 1).at();
+                    if (at < oldest) {
+                        oldest = at;
+                        victim = e;
+                    }
+                }
+                if (victim == null) break;
+                List<Shot> h = new ArrayList<>(victim.history);
+                h.remove(h.size() - 1);
+                victim.history = List.copyOf(h);
+                total--;
+            }
         }
 
         private void touch(long at) {
@@ -530,6 +632,8 @@ public final class LogModel {
             if (s.packs() != null) e.packs = List.copyOf(s.packs().size() > MAX_LIST ? s.packs().subList(0, MAX_LIST) : s.packs());
             if (s.cookies() > 0) e.cookies = s.cookies();
             if (s.channels() > 0) e.channels = s.channels();
+            if (s.channelNames() != null && !s.channelNames().isEmpty()) e.channelNames = clipAll(s.channelNames(), MAX_LIST);
+            if (s.cookieNames() != null && !s.cookieNames().isEmpty()) e.cookieNames = clipAll(s.cookieNames(), MAX_LIST);
             changes(h);
         }
 
@@ -757,8 +861,23 @@ public final class LogModel {
         o.add("plugins", array(e.plugins));
         o.addProperty("pluginsAt", e.pluginsAt);
         o.add("players", array(e.players));
+        o.add("packs", writePacks(e.packs));
+        o.addProperty("cookies", e.cookies);
+        o.addProperty("channels", e.channels);
+        o.add("channelNames", array(e.channelNames));
+        o.add("cookieNames", array(e.cookieNames));
+        JsonArray history = new JsonArray();
+        for (Shot s : e.history) history.add(writeShot(s));
+        o.add("history", history);
+        o.addProperty("firstSeen", e.firstSeen);
+        o.addProperty("lastSeen", e.lastSeen);
+        o.addProperty("visits", e.visits);
+        return o;
+    }
+
+    private static JsonArray writePacks(List<Pack> list) {
         JsonArray packs = new JsonArray();
-        for (Pack p : e.packs) {
+        for (Pack p : list) {
             JsonObject x = new JsonObject();
             x.addProperty("origin", p.origin());
             x.addProperty("why", p.why());
@@ -768,13 +887,45 @@ public final class LogModel {
             x.addProperty("url", p.url());
             packs.add(x);
         }
-        o.add("packs", packs);
-        o.addProperty("cookies", e.cookies);
-        o.addProperty("channels", e.channels);
-        o.addProperty("firstSeen", e.firstSeen);
-        o.addProperty("lastSeen", e.lastSeen);
-        o.addProperty("visits", e.visits);
-        return o;
+        return packs;
+    }
+
+    private static JsonObject writeShot(Shot s) {
+        JsonObject x = new JsonObject();
+        x.addProperty("at", s.at());
+        x.addProperty("firstAt", s.firstAt());
+        if (s.bot()) x.addProperty("bot", true);
+        if (!s.note().isEmpty()) x.addProperty("note", s.note());
+        x.addProperty("software", s.software());
+        x.addProperty("family", s.family());
+        x.addProperty("confidence", s.confidence());
+        x.addProperty("nameOrigin", s.nameOrigin());
+        x.addProperty("brand", s.brand());
+        x.addProperty("proxy", s.proxy());
+        x.addProperty("proxyKnown", s.proxyKnown());
+        x.addProperty("rewritesBrand", s.rewritesBrand());
+        x.addProperty("version", s.version());
+        x.addProperty("versionWhy", s.versionWhy());
+        x.addProperty("versionExact", s.versionExact());
+        x.addProperty("anticheat", s.anticheat());
+        x.addProperty("anticheatConfidence", s.anticheatConfidence());
+        x.addProperty("anticheatSource", s.anticheatSource());
+        x.addProperty("world", s.world());
+        x.add("levels", array(s.levels()));
+        x.addProperty("maxPlayers", s.maxPlayers());
+        x.addProperty("viewDistance", s.viewDistance());
+        x.addProperty("simulationDistance", s.simulationDistance());
+        x.addProperty("secureChat", s.secureChat());
+        x.addProperty("hardcore", s.hardcore());
+        x.add("plugins", array(s.plugins()));
+        x.addProperty("pluginsAt", s.pluginsAt());
+        x.add("players", array(s.players()));
+        x.add("packs", writePacks(s.packs()));
+        x.addProperty("cookies", s.cookies());
+        x.addProperty("channels", s.channels());
+        x.add("channelNames", array(s.channelNames()));
+        x.add("cookieNames", array(s.cookieNames()));
+        return x;
     }
 
     private static JsonObject write(Visit v) {
@@ -782,6 +933,7 @@ public final class LogModel {
         o.addProperty("start", v.start);
         o.addProperty("end", v.end);
         o.addProperty("note", v.note);
+        if (v.bot) o.addProperty("bot", true);
         JsonArray hops = new JsonArray();
         for (Hop h : v.hops) {
             JsonObject x = new JsonObject();
@@ -823,6 +975,7 @@ public final class LogModel {
         while (log.addresses.size() > MAX_ADDRESSES) log.addresses.remove(log.addresses.size() - 1);
         log.pings.addAll(each(o, "pings", LogModel::readPing));
         while (log.pings.size() > MAX_PINGS) log.pings.remove(0);
+        log.enforceShotBudget();
         return log;
     }
 
@@ -855,14 +1008,39 @@ public final class LogModel {
         e.plugins = strings(o, "plugins", MAX_PLUGINS);
         e.pluginsAt = num(o, "pluginsAt", 0L);
         e.players = strings(o, "players", MAX_PLAYERS);
-        List<Pack> packs = each(o, "packs", x -> new Pack(str(x, "origin"), str(x, "why"), bool(x, "required"), str(x, "state"), str(x, "loaded"), str(x, "url")));
-        e.packs = List.copyOf(packs.size() > MAX_LIST ? packs.subList(0, MAX_LIST) : packs);
+        e.packs = readPacks(o, "packs");
         e.cookies = (int) num(o, "cookies", 0L);
         e.channels = (int) num(o, "channels", 0L);
+        e.channelNames = strings(o, "channelNames", MAX_LIST);
+        e.cookieNames = strings(o, "cookieNames", MAX_LIST);
         e.firstSeen = num(o, "firstSeen", 0L);
         e.lastSeen = num(o, "lastSeen", 0L);
         e.visits = (int) num(o, "visits", 0L);
+        List<Shot> history = each(o, "history", LogModel::readShot);
+        if (history.size() > MAX_SHOTS) history = history.subList(0, MAX_SHOTS);
+        if (history.isEmpty()) history = List.of(Shot.from(e, e.lastSeen > 0 ? e.lastSeen : e.firstSeen, false, ""));
+        e.history = List.copyOf(history);
         return e;
+    }
+
+    private static List<Pack> readPacks(JsonObject o, String key) {
+        List<Pack> packs = each(o, key, x -> new Pack(str(x, "origin"), str(x, "why"), bool(x, "required"), str(x, "state"), str(x, "loaded"), str(x, "url")));
+        return List.copyOf(packs.size() > MAX_LIST ? packs.subList(0, MAX_LIST) : packs);
+    }
+
+    private static Shot readShot(JsonObject x) {
+        long at = num(x, "at", 0L);
+        if (at <= 0L) return null;
+        return new Shot(at, num(x, "firstAt", at), bool(x, "bot"), str(x, "note"),
+                str(x, "software"), str(x, "family"), str(x, "confidence"), str(x, "nameOrigin"), str(x, "brand"),
+                str(x, "proxy"), bool(x, "proxyKnown"), bool(x, "rewritesBrand"),
+                str(x, "version"), str(x, "versionWhy"), bool(x, "versionExact"),
+                str(x, "anticheat"), str(x, "anticheatConfidence"), str(x, "anticheatSource"),
+                str(x, "world"), strings(x, "levels", MAX_LIST), (int) num(x, "maxPlayers", -1L), (int) num(x, "viewDistance", -1L),
+                (int) num(x, "simulationDistance", -1L), (int) num(x, "secureChat", -1L), (int) num(x, "hardcore", -1L),
+                strings(x, "plugins", MAX_PLUGINS), num(x, "pluginsAt", 0L), strings(x, "players", MAX_PLAYERS),
+                readPacks(x, "packs"), (int) num(x, "cookies", 0L), (int) num(x, "channels", 0L),
+                strings(x, "channelNames", MAX_LIST), strings(x, "cookieNames", MAX_LIST));
     }
 
     private static Visit readVisit(JsonObject o) {
@@ -871,6 +1049,7 @@ public final class LogModel {
         if (v.start <= 0L) return null;
         v.end = Math.max(v.start, num(o, "end", v.start));
         v.note = str(o, "note");
+        v.bot = bool(o, "bot");
         List<Hop> hops = each(o, "hops", x -> new Hop((int) Math.max(0L, Math.min(num(x, "server", 0L), 1_000_000L)),
                 num(x, "at", 0L), str(x, "how"), strings(x, "changes", MAX_LIST)));
         v.hops = List.copyOf(hops.size() > MAX_HOPS ? hops.subList(0, MAX_HOPS) : hops);

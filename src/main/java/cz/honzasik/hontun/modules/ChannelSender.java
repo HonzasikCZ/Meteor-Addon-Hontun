@@ -11,23 +11,32 @@ import meteordevelopment.meteorclient.gui.widgets.pressable.WButton;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.orbit.EventHandler;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import net.minecraft.resources.Identifier;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 public class ChannelSender extends Module implements ActiveLabel {
     public enum Format {
         Utf8,
         Hex,
-        Int32
+        Int32,
+        WriteUtf,
+        Cory
     }
 
     private static final int MAX_PAYLOAD = 32767;
 
     private final SettingGroup sgGeneral = settings.createGroup("General");
     private final SettingGroup sgData = settings.createGroup("Data");
-    private final SettingGroup sgRepeat = settings.createGroup("Repeat");
-    private final SettingGroup sgAuto = settings.createGroup("Auto send");
+    private final SettingGroup sgSending = settings.createGroup("Sending");
 
     private final Setting<String> namespace = sgGeneral.add(new StringSetting.Builder()
         .name("Namespace")
@@ -52,33 +61,24 @@ public class ChannelSender extends Module implements ActiveLabel {
 
     private final Setting<String> data = sgData.add(new StringSetting.Builder()
         .name("Data")
-        .description("Payload. Utf8: raw text. Hex: byte pairs like 00 03 E8 (spaces and 0x ignored). Int32: a number (decimal or 0x hex) sent as 4 big-endian bytes.")
+        .description("Payload. Utf8: raw text. Hex: hex bytes like 00 03 E8. Int32: 4 big-endian bytes. WriteUtf: JSON array [str/bool/int]. Cory: JSON [className, ...fields], builds a MessagePack cory packet. {self} = your username.")
         .defaultValue("{\"message\":\"text\"}")
         .build()
     );
 
-    private final Setting<Boolean> repeat = sgRepeat.add(new BoolSetting.Builder()
-        .name("Repeat")
-        .description("Send the payload multiple times in one burst.")
-        .defaultValue(false)
-        .build()
-    );
-
-    private final Setting<Integer> amount = sgRepeat.add(new IntSetting.Builder()
-        .name("Amount")
-        .description("How many packets to send in the burst.")
-        .visible(repeat::get)
+    private final Setting<Integer> count = sgSending.add(new IntSetting.Builder()
+        .name("Count")
+        .description("Packets sent each time, one right after another. 1 sends a single packet.")
         .defaultValue(1)
         .min(1)
         .max(20000)
-        .sliderMin(1)
-        .sliderMax(1000)
+        .sliderRange(1, 1000)
         .build()
     );
 
-    private final Setting<Integer> interval = sgAuto.add(new IntSetting.Builder()
+    private final Setting<Integer> interval = sgSending.add(new IntSetting.Builder()
         .name("Interval")
-        .description("While Auto send is on, send the payload (or the whole burst) every this many ticks. 20 ticks = 1 second.")
+        .description("Ticks between sends while Auto send is on. Each send is Count packets. 20 ticks = 1 second.")
         .defaultValue(20)
         .min(1)
         .sliderRange(1, 200)
@@ -88,7 +88,7 @@ public class ChannelSender extends Module implements ActiveLabel {
     private int timer;
 
     public ChannelSender() {
-        super(Hontun.CATEGORY, "Channel Sender", "Sends custom payloads to custom channels. Send once for a single send, Auto send to keep sending.");
+        super(Hontun.CATEGORY, "Channel Sender", "Sends custom payloads to custom channels. Send fires the payload now, Auto send keeps firing it every interval.");
     }
 
     @Override
@@ -98,7 +98,7 @@ public class ChannelSender extends Module implements ActiveLabel {
 
     @Override
     public WWidget getWidget(GuiTheme theme) {
-        WButton send = theme.button("Send once");
+        WButton send = theme.button("Send");
         send.action = () -> send(true);
         return send;
     }
@@ -110,7 +110,7 @@ public class ChannelSender extends Module implements ActiveLabel {
             toggle();
             return;
         }
-        info("Auto send on, every (highlight)%d(default) tick(s).", interval.get());
+        info("Auto send on: (highlight)%d(default) packet(s) every (highlight)%d(default) tick(s).", count.get(), interval.get());
     }
 
     @EventHandler
@@ -123,6 +123,17 @@ public class ChannelSender extends Module implements ActiveLabel {
     @EventHandler
     private void onGameLeft(GameLeftEvent event) {
         if (isActive()) toggle();
+    }
+
+    public ChannelPresets.Preset snapshot(String name) {
+        return new ChannelPresets.Preset(name, null, namespace.get(), path.get(), format.get(), data.get());
+    }
+
+    public void apply(ChannelPresets.Preset preset) {
+        if (preset.namespace != null) namespace.set(preset.namespace);
+        if (preset.path != null) path.set(preset.path);
+        if (preset.format != null) format.set(preset.format);
+        if (preset.data != null) data.set(preset.data);
     }
 
     private boolean send(boolean report) {
@@ -152,10 +163,10 @@ public class ChannelSender extends Module implements ActiveLabel {
             return false;
         }
 
-        int count = repeat.get() ? amount.get() : 1;
+        int packets = count.get();
         int sent = 0;
         try {
-            for (; sent < count; sent++) {
+            for (; sent < packets; sent++) {
                 MCUtil.sendCustomPayload(channel, bytes);
             }
         } catch (Exception e) {
@@ -167,7 +178,7 @@ public class ChannelSender extends Module implements ActiveLabel {
         return true;
     }
 
-    private byte[] buildPayload() {
+    private byte[] buildPayload() throws IOException {
         String raw = data.get();
         switch (format.get()) {
             case Hex: {
@@ -216,8 +227,92 @@ public class ChannelSender extends Module implements ActiveLabel {
                     (byte) i
                 };
             }
+            case WriteUtf: {
+                JsonArray arr = JsonParser.parseString(raw).getAsJsonArray();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                DataOutputStream dos = new DataOutputStream(baos);
+                for (JsonElement el : arr) {
+                    if (el.isJsonPrimitive()) {
+                        JsonPrimitive p = el.getAsJsonPrimitive();
+                        if (p.isBoolean()) {
+                            dos.writeBoolean(p.getAsBoolean());
+                        } else if (p.isNumber()) {
+                            dos.writeInt(p.getAsInt());
+                        } else {
+                            dos.writeUTF(p.getAsString());
+                        }
+                    } else {
+                        dos.writeUTF(el.getAsString());
+                    }
+                }
+                return baos.toByteArray();
+            }
+            case Cory: {
+                JsonArray arr = JsonParser.parseString(raw).getAsJsonArray();
+                if (arr.isEmpty()) throw new IllegalArgumentException("need at least [className]");
+                String className = arr.get(0).getAsString();
+                ByteArrayOutputStream inner = new ByteArrayOutputStream();
+                mpStr(inner, className);
+                UUID pktId = UUID.randomUUID();
+                mpInt64(inner, pktId.getMostSignificantBits());
+                mpInt64(inner, pktId.getLeastSignificantBits());
+                for (int i = 1; i < arr.size(); i++) {
+                    JsonElement el = arr.get(i);
+                    if (el.isJsonPrimitive()) {
+                        JsonPrimitive p = el.getAsJsonPrimitive();
+                        if (p.isBoolean()) {
+                            inner.write(p.getAsBoolean() ? 0xc3 : 0xc2);
+                        } else if (p.isNumber()) {
+                            mpInt64(inner, p.getAsLong());
+                        } else {
+                            String s = p.getAsString();
+                            if ("{self}".equals(s)) s = mc.player.getGameProfile().name();
+                            mpStr(inner, s);
+                        }
+                    }
+                }
+                byte[] innerBytes = inner.toByteArray();
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                UUID reqId = UUID.randomUUID();
+                mpInt64(out, reqId.getMostSignificantBits());
+                mpInt64(out, reqId.getLeastSignificantBits());
+                mpBin(out, innerBytes);
+                return out.toByteArray();
+            }
             default:
                 return raw.getBytes(StandardCharsets.UTF_8);
         }
+    }
+
+    private static void mpStr(ByteArrayOutputStream out, String s) {
+        byte[] b = s.getBytes(StandardCharsets.UTF_8);
+        if (b.length <= 31) {
+            out.write(0xa0 | b.length);
+        } else if (b.length <= 255) {
+            out.write(0xd9);
+            out.write(b.length);
+        } else {
+            out.write(0xda);
+            out.write(b.length >>> 8);
+            out.write(b.length);
+        }
+        out.write(b, 0, b.length);
+    }
+
+    private static void mpInt64(ByteArrayOutputStream out, long v) {
+        out.write(0xd3);
+        for (int shift = 56; shift >= 0; shift -= 8) out.write((int) (v >>> shift));
+    }
+
+    private static void mpBin(ByteArrayOutputStream out, byte[] data) {
+        if (data.length <= 255) {
+            out.write(0xc4);
+            out.write(data.length);
+        } else {
+            out.write(0xc5);
+            out.write(data.length >>> 8);
+            out.write(data.length);
+        }
+        out.write(data, 0, data.length);
     }
 }

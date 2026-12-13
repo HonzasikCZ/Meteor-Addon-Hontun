@@ -37,7 +37,15 @@ public final class HopTracker {
         return log != null && !between;
     }
 
+    public static boolean visiting(Connection from) {
+        return log != null && from != null && connection.get() == from;
+    }
+
     public static void login(ClientboundLoginPacket packet, Connection from, ServerData data) {
+        login(packet, from, data, false);
+    }
+
+    public static void login(ClientboundLoginPacket packet, Connection from, ServerData data, boolean bot) {
         long now = System.currentTimeMillis();
         boolean same = log != null && from != null && connection.get() == from;
         if (!same) {
@@ -55,7 +63,7 @@ public final class HopTracker {
             last = null;
             count = 0;
             log = ServerLog.forAddress(data.ip);
-            log.startVisit(now, transferred ? "Arrived by transfer at " + transferTarget : "");
+            log.startVisit(now, transferred ? "Arrived by transfer at " + transferTarget : "", bot);
             transferAddress = null;
         }
         between = false;

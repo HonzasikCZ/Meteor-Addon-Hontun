@@ -6,6 +6,11 @@ public final class Dialects {
     public static final LegacyWriter.Dialect TAB_LAYOUT = new Tab(false, true);
     public static final LegacyWriter.Dialect DECENT = new Decent();
     public static final LegacyWriter.Dialect CMI = new Cmi();
+    public static final LegacyWriter.Dialect DELUXE_MENUS = new DeluxeMenus("&f");
+    public static final LegacyWriter.Dialect DELUXE_MENUS_TITLE = new DeluxeMenus("&r");
+    public static final LegacyWriter.Dialect SECTION = new Section("zMenu");
+    public static final LegacyWriter.Dialect PROPERTIES = new Section("server.properties");
+    public static final LegacyWriter.Dialect AMPERSAND_HEX = new AmpersandHex("Custom");
 
     private static final String[] DECENT_TOKENS = {"x]", "X]", "/]", ",]", ",,]", ",,,]", "p]", "P]", "|]"};
 
@@ -144,6 +149,86 @@ public final class Dialects {
                 else if (c == '#' && LegacyWriter.hexAt(text, i + 1)) sb.append(codes);
                 else if (c == '{' && next == '#') sb.append(codes);
                 else if (c == '<' && next != 0 && tagStart(next)) sb.append(codes);
+            }
+            return sb.toString();
+        }
+    }
+
+    private record DeluxeMenus(String noColor) implements LegacyWriter.Dialect {
+        @Override
+        public String name() {
+            return "DeluxeMenus";
+        }
+
+        @Override
+        public String hex(int rgb) {
+            return "&#" + LegacyWriter.hex6(rgb);
+        }
+
+        @Override
+        public String escape(String text, String codes, boolean inFont) {
+            StringBuilder sb = new StringBuilder(text.length() + 8);
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                char next = i + 1 < text.length() ? text.charAt(i + 1) : 0;
+                sb.append(c);
+                if ((c == '&' || c == '§') && next != 0 && LegacyWriter.codeChar(next, "#")) sb.append(codes);
+                else if (c == '\\' && next == 'n') sb.append(codes);
+            }
+            return sb.toString();
+        }
+    }
+
+    private record Section(String name) implements LegacyWriter.Dialect {
+        @Override
+        public char prefix() {
+            return '§';
+        }
+
+        @Override
+        public String noColor() {
+            return "§r";
+        }
+
+        @Override
+        public String hex(int rgb) {
+            StringBuilder sb = new StringBuilder("§x");
+            for (char c : LegacyWriter.hex6(rgb).toCharArray()) sb.append('§').append(c);
+            return sb.toString();
+        }
+
+        @Override
+        public String escape(String text, String codes, boolean inFont) {
+            StringBuilder sb = new StringBuilder(text.length() + 8);
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                char next = i + 1 < text.length() ? text.charAt(i + 1) : 0;
+                sb.append(c);
+                if (c == '§' && next != 0 && LegacyWriter.codeChar(next, "#")) sb.append(codes);
+            }
+            return sb.toString();
+        }
+    }
+
+    private record AmpersandHex(String name) implements LegacyWriter.Dialect {
+        @Override
+        public String noColor() {
+            return "&r";
+        }
+
+        @Override
+        public String hex(int rgb) {
+            return "&#" + LegacyWriter.hex6(rgb);
+        }
+
+        @Override
+        public String escape(String text, String codes, boolean inFont) {
+            StringBuilder sb = new StringBuilder(text.length() + 8);
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                char next = i + 1 < text.length() ? text.charAt(i + 1) : 0;
+                sb.append(c);
+                if (c == '&' && next != 0 && LegacyWriter.codeChar(next, "#")) sb.append(codes);
             }
             return sb.toString();
         }

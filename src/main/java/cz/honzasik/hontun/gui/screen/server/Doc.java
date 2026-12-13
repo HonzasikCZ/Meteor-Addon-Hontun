@@ -12,10 +12,12 @@ import net.minecraft.world.entity.player.PlayerSkin;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.DoubleConsumer;
+import java.util.function.IntConsumer;
 
 final class Doc {
     static final int TEXT = 0, PILL = 1, LINK = 2, BIG = 3, FACE = 4, METER = 5, ICON = 6, RAW = 7, SPRITE = 8, METER_L = 9,
-            TAB = 10, TOGGLE = 11, SWATCH = 12, CHIP = 13, BARS = 14, BOX = 15;
+            TAB = 10, TOGGLE = 11, SWATCH = 12, CHIP = 13, BARS = 14, BOX = 15, CHECK = 16, CHOICE = 17, SLIDER = 18, RADIO = 19;
     static final int NONE = 0, WELL = 1, BAND = 2, PANEL = 3;
     static final int RULE = 0, FADE = 1, RULE_F = 2;
 
@@ -24,15 +26,33 @@ final class Doc {
     final List<Item> right = new ArrayList<>();
     final List<Item> extra = new ArrayList<>();
     final List<Btn> buttons = new ArrayList<>();
+    final List<Field> fields = new ArrayList<>();
     int height;
     int lw = -1, rx = -1, colRule = -1;
     Item searchAnchor;
     int searchX, searchW, searchH;
 
-    record Btn(String label, Item anchor, int rightInset, int width, Runnable act, int icon) {
-        Btn(String label, Item anchor, int rightInset, int width, Runnable act) {
-            this(label, anchor, rightInset, width, act, -1);
+    record Btn(String label, Item anchor, int rightInset, int width, Runnable act, int icon, int top) {
+        Btn(String label, Item anchor, int rightInset, int width, Runnable act, int icon) {
+            this(label, anchor, rightInset, width, act, icon, -1);
         }
+
+        Btn(String label, Item anchor, int rightInset, int width, Runnable act) {
+            this(label, anchor, rightInset, width, act, -1, -1);
+        }
+    }
+
+    record Field(String id, Item anchor, int x, int w, int h) {
+    }
+
+    static String pressKey;
+
+    static boolean pressed(Span s) {
+        return s.key != null && s.key.equals(pressKey);
+    }
+
+    static boolean control(int kind) {
+        return kind == CHECK || kind == CHOICE || kind == SLIDER || kind == RADIO;
     }
 
     private static int tone(int color) {
@@ -70,6 +90,7 @@ final class Doc {
         final int color;
         final int kind;
         int maxW;
+        int hitPad;
         int level;
         int tone;
         int icon = -1;
@@ -83,6 +104,12 @@ final class Doc {
         Component count;
         boolean sel;
         boolean joined, last;
+        boolean off;
+        int ax, ay;
+        Component[] opts;
+        IntConsumer pick;
+        double frac;
+        DoubleConsumer slide;
 
         Span(int x, Component text, int color, int kind) {
             this.x = x;
@@ -93,6 +120,8 @@ final class Doc {
         }
 
         Span max(int w) { maxW = w; return this; }
+
+        Span pad(int p) { hitPad = p; return this; }
 
         Span on(Runnable a) { act = a; return this; }
 
@@ -124,6 +153,10 @@ final class Doc {
                 case TAB -> Paint.tabW(this);
                 case TOGGLE -> Paint.toggleW(this);
                 case CHIP -> Paint.chipW(this);
+                case CHECK -> Paint.checkW();
+                case CHOICE -> Paint.choiceW(this);
+                case SLIDER -> sw;
+                case RADIO -> Paint.radioW();
                 default -> Paint.w(shown());
             };
         }
@@ -358,6 +391,41 @@ final class Doc {
 
         Line ml(int level) { return append(meterSpan(cur, level, METER_L)); }
 
+        Line check(int x, String key, boolean on, boolean off, Runnable a) {
+            Span s = new Span(x, Component.empty(), 0, CHECK);
+            s.key = key;
+            s.sel = on;
+            s.off = off;
+            if (!off) s.act = a;
+            return add(s);
+        }
+
+        Line choice(int x, String key, Component[] opts, int cur, boolean off, IntConsumer pick) {
+            Span s = new Span(x, Component.empty(), 0, CHOICE);
+            s.key = key;
+            s.opts = opts;
+            s.level = cur;
+            s.off = off;
+            if (!off) s.pick = pick;
+            return add(s);
+        }
+
+        Line slider(int x, int w, String key, Component label, double frac, boolean off, DoubleConsumer slide) {
+            Span s = new Span(x, label, 0, SLIDER);
+            s.key = key;
+            s.sw = w;
+            s.frac = Math.max(0, Math.min(1, frac));
+            s.off = off;
+            if (!off) s.slide = slide;
+            return add(s);
+        }
+
+        Line radio(int x, boolean on) {
+            Span s = new Span(x, Component.empty(), 0, RADIO);
+            s.sel = on;
+            return add(s);
+        }
+
         Line chip(String step, String range, boolean joined, boolean last) {
             Span s = new Span(cur, Paint.sm(step), Paint.dim(), CHIP);
             s.count = Paint.c(range);
@@ -393,10 +461,27 @@ final class Doc {
                     }
                 }
             }
+            Span rowCheck = null;
+            if (act != null && hover) {
+                for (Span s : spans) {
+                    if (s.kind == CHECK) {
+                        rowCheck = s;
+                        break;
+                    }
+                }
+                for (Span s : spans) {
+                    if ((s.act != null || s.kind == CHOICE || s.kind == SLIDER) && over(s, bx + s.x, by, mx, my)) {
+                        rowCheck = null;
+                        break;
+                    }
+                }
+            }
             for (Span s : spans) {
                 int sx = bx + s.x;
                 boolean fixed = s.dy != Integer.MIN_VALUE;
                 int ty = fixed ? by + s.dy : by + (h - 8) / 2;
+                s.ax = sx;
+                s.ay = ty;
                 if (s.key != null && (s.kind == TEXT || s.kind == LINK || s.kind == ICON)) {
                     float f = flash(s.key);
                     boolean hot = s.key.equals(hk);
@@ -407,6 +492,24 @@ final class Doc {
                         Component t = s.shown();
                         Paint.text(g, t, sx, ty, col);
                         if (hot) g.fill(sx, ty + 9, sx + Paint.w(t), ty + 10, col);
+                    }
+                    continue;
+                }
+                if (control(s.kind)) {
+                    int ch = switch (s.kind) {
+                        case CHECK -> Paint.checkH();
+                        case CHOICE -> Paint.choiceH();
+                        case SLIDER -> Paint.sliderH();
+                        default -> Paint.radioH();
+                    };
+                    s.ax = sx;
+                    s.ay = fixed ? by + s.dy : by + (h - ch) / 2;
+                    boolean in = mx >= sx && mx < sx + s.width() && my >= s.ay && my < s.ay + ch;
+                    switch (s.kind) {
+                        case CHECK -> Paint.check(g, s, sx, s.ay, !s.off && (in || s == rowCheck), pressed(s));
+                        case CHOICE -> Paint.choice(g, s, sx, s.ay, in ? mx : -1, pressed(s));
+                        case SLIDER -> Paint.slider(g, s, sx, s.ay, !s.off && (in || pressed(s)), pressed(s));
+                        default -> Paint.radio(g, s, sx, s.ay, hover);
                     }
                     continue;
                 }
@@ -452,8 +555,8 @@ final class Doc {
         Span spanAt(int ox, int oy, int mx, int my) {
             if (!hit(ox, oy, mx, my)) return null;
             for (Span s : spans) {
-                int sx = ox + x + s.x;
-                if (mx >= sx && mx < sx + s.width()) return s;
+                int sx = ox + x + s.x, px = s.hitPad;
+                if (mx >= sx - px && mx < sx + s.width() + px) return s;
             }
             return null;
         }

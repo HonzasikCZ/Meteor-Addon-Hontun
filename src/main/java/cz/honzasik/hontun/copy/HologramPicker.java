@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.copy;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import cz.honzasik.hontun.copy.capture.Hologram;
 import cz.honzasik.hontun.copy.capture.HologramScanner;
 import meteordevelopment.meteorclient.MeteorClient;
@@ -24,7 +25,6 @@ public final class HologramPicker {
 
     private static final Color SIDE = new Color(80, 160, 255, 35);
     private static final Color LINE = new Color(80, 160, 255, 255);
-    private static final int LEFT = 0;
 
     private boolean subscribed;
     private boolean active;
@@ -43,6 +43,7 @@ public final class HologramPicker {
     }
 
     public void start(List<Target> targets) {
+        NpcPicker.INSTANCE.stop();
         if (!subscribed) {
             MeteorClient.EVENT_BUS.subscribe(this);
             subscribed = true;
@@ -77,7 +78,7 @@ public final class HologramPicker {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     private void onMouse(MouseClickEvent event) {
-        if (!active || event.action != KeyAction.Press || event.button() != LEFT) return;
+        if (!active || event.action != KeyAction.Press || event.button() != InputConstants.MOUSE_BUTTON_LEFT) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null || mc.level == null || mc.player == null) return;
         HologramScanner.Found found = HologramScanner.aimed(HologramScanner.scan(), 1.0f);

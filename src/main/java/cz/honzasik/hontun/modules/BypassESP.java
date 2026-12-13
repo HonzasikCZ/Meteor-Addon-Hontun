@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.modules;
 
 import cz.honzasik.hontun.Hontun;
+import cz.honzasik.hontun.compat.ParticleAccess;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.render.Render2DEvent;
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
@@ -23,8 +24,11 @@ import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleType;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
@@ -87,7 +91,7 @@ public class BypassESP extends Module {
 
     private final Setting<Boolean> soundMarks = sgInfer.add(new BoolSetting.Builder()
         .name("sound-marks")
-        .description("Infer acting hidden players from positioned side channels the server cannot suppress: action sounds (block break/place, combat, bow, eat) and projectile spawns (arrows, tridents, snowballs, pearls appear at the shooter). Snap a nearby hidden entity's box onto the leaked coordinate so it keeps tracking that player through walls, and drop a standalone mark when no tracked entity is close.")
+        .description("Infer acting hidden players from positioned side channels the server cannot suppress: action sounds (block break/place, combat, bow, eat), combat particles (crits, sweep, totem pops, damage), and projectile spawns (arrows, tridents, snowballs, pearls appear at the shooter). Snap a nearby hidden entity's box onto the leaked coordinate so it keeps tracking that player through walls, and drop a standalone mark when no tracked entity is close.")
         .defaultValue(false)
         .build());
 
@@ -250,6 +254,12 @@ public class BypassESP extends Module {
         } else if (event.packet instanceof ClientboundBlockDestructionPacket bd) {
             BlockPos p = bd.getPos();
             markCoordinate(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5);
+        } else if (event.packet instanceof ClientboundLevelParticlesPacket pp) {
+            ParticleType<?> t = ParticleAccess.particle(pp).getType();
+            if (t == ParticleTypes.CRIT || t == ParticleTypes.ENCHANTED_HIT || t == ParticleTypes.SWEEP_ATTACK
+                || t == ParticleTypes.DAMAGE_INDICATOR || t == ParticleTypes.TOTEM_OF_UNDYING) {
+                markCoordinate(ParticleAccess.x(pp), ParticleAccess.y(pp), ParticleAccess.z(pp));
+            }
         }
     }
 

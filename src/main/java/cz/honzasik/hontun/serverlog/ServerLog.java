@@ -110,7 +110,11 @@ public final class ServerLog {
     }
 
     public void startVisit(long at, String note) {
-        post(l -> l.startVisit(at, note));
+        startVisit(at, note, false);
+    }
+
+    public void startVisit(long at, String note, boolean bot) {
+        post(l -> l.startVisit(at, note, bot));
     }
 
     public void hop(long at, String how, ServerKey key) {

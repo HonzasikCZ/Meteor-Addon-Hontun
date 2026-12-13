@@ -4,20 +4,25 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import cz.honzasik.hontun.copy.Copier;
+import cz.honzasik.hontun.copy.CopyStore;
 import cz.honzasik.hontun.copy.HologramPicker;
+import cz.honzasik.hontun.copy.MenuButton;
+import cz.honzasik.hontun.copy.NpcPicker;
 import cz.honzasik.hontun.copy.Recorder;
 import cz.honzasik.hontun.copy.Target;
+import cz.honzasik.hontun.copy.capture.MotdPing;
 import cz.honzasik.hontun.copy.capture.SidebarCapture;
 import cz.honzasik.hontun.copy.capture.TabCapture;
 import meteordevelopment.meteorclient.commands.Command;
 import net.minecraft.client.multiplayer.ClientSuggestionProvider;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.commands.SharedSuggestionProvider;
 
 import java.util.List;
 
 public class CopyCommand extends Command {
     public CopyCommand() {
-        super("copy", "Copies the tab list, sidebar scoreboard or holograms into configs for TAB, DecentHolograms, FancyHolograms and CMI.");
+        super("copy", "Copies the tab list, sidebar scoreboard, holograms, menus, NPCs or MOTD into configs for TAB, DecentHolograms, FancyHolograms, CMI, DeluxeMenus, zMenu, FancyNpcs, Citizens, server.properties, MiniMOTD and Velocity, and the MOTD also as MiniMessage and hex color text.");
     }
 
     @Override
@@ -61,6 +66,51 @@ public class CopyCommand extends Command {
                 }
                 return SINGLE_SUCCESS;
             })));
+
+        builder.then(literal("npc")
+            .then(literal("on")
+                .executes(ctx -> {
+                    npc(null);
+                    return SINGLE_SUCCESS;
+                })
+                .then(config(Target.Kind.NPCS).executes(ctx -> {
+                    npc(StringArgumentType.getString(ctx, "config"));
+                    return SINGLE_SUCCESS;
+                })))
+            .then(literal("off").executes(ctx -> {
+                if (!NpcPicker.INSTANCE.active()) {
+                    warning("NPC copy mode is not on.");
+                } else {
+                    NpcPicker.INSTANCE.stop();
+                    info("NPC copy mode is off.");
+                }
+                return SINGLE_SUCCESS;
+            })));
+
+        builder.then(literal("menu")
+            .then(literal("on").executes(ctx -> {
+                if (MenuButton.INSTANCE.enabled()) {
+                    warning("The Copy menu button is already on.");
+                } else {
+                    MenuButton.INSTANCE.setEnabled(true);
+                    info("The Copy menu button is on, it shows in menus opened by the server.");
+                }
+                return SINGLE_SUCCESS;
+            }))
+            .then(literal("off").executes(ctx -> {
+                if (!MenuButton.INSTANCE.enabled()) {
+                    warning("The Copy menu button is already off.");
+                } else {
+                    MenuButton.INSTANCE.setEnabled(false);
+                    info("The Copy menu button is off.");
+                }
+                return SINGLE_SUCCESS;
+            })));
+
+        builder.then(literal("motd").executes(ctx -> {
+            motd();
+            return SINGLE_SUCCESS;
+        }));
     }
 
     private static RequiredArgumentBuilder<ClientSuggestionProvider, String> config(Target.Kind kind) {
@@ -80,6 +130,9 @@ public class CopyCommand extends Command {
                 case TAB -> "tab list";
                 case SCOREBOARD -> "sidebar scoreboard";
                 case HOLOGRAMS -> "holograms";
+                case MENU -> "menus";
+                case MOTD -> "MOTD";
+                case NPCS -> "NPC";
             };
             error("%s has no %s config. Use one of: %s.", t.label, what, String.join(", ", Target.labels(kind)));
             return null;
@@ -141,13 +194,67 @@ public class CopyCommand extends Command {
             error("Not connected to a server.");
             return;
         }
+        boolean npcs = NpcPicker.INSTANCE.active();
         HologramPicker.INSTANCE.start(targets);
+        if (npcs) info("Hologram copy mode is on for %s, NPC copy mode is off.", names(targets));
+        else info("Hologram copy mode is on for %s.", names(targets));
+        info(HologramPicker.hint());
+    }
+
+    private void npc(String raw) {
+        List<Target> targets = targets(Target.Kind.NPCS, raw);
+        if (targets == null) return;
+        if (mc.level == null) {
+            error("Not connected to a server.");
+            return;
+        }
+        boolean holograms = HologramPicker.INSTANCE.active();
+        NpcPicker.INSTANCE.start(targets);
+        if (holograms) info("NPC copy mode is on for %s, hologram copy mode is off.", names(targets));
+        else info("NPC copy mode is on for %s.", names(targets));
+        info(NpcPicker.hint());
+    }
+
+    private static String names(List<Target> targets) {
         StringBuilder names = new StringBuilder();
         for (Target t : targets) {
             if (!names.isEmpty()) names.append(", ");
             names.append(t.label);
         }
-        info("Hologram copy mode is on for %s.", names);
-        info(HologramPicker.hint());
+        return names.toString();
+    }
+
+    private void motd() {
+        if (mc.level == null || mc.getConnection() == null) {
+            error("Not connected to a server.");
+            return;
+        }
+        ServerData server = mc.getCurrentServer();
+        if (server == null) {
+            error("Singleplayer worlds have no MOTD.");
+            return;
+        }
+        if (server.isRealm()) {
+            error("Realms show no MOTD in the server list.");
+            return;
+        }
+        if (server.ip == null || server.ip.isBlank()) {
+            error("The server address is unknown, so its MOTD can't be read.");
+            return;
+        }
+        String key = CopyStore.saveKey();
+        boolean started = MotdPing.start(server.ip, mc.options.useNativeTransport(), result -> {
+            if (result.error() != null) {
+                error("Could not get the MOTD (%s).", result.error());
+                return;
+            }
+            Copier.Report report = Copier.motd(key, result.motd());
+            if (report.error() != null) {
+                error(report.error());
+                return;
+            }
+            info(Copier.describe(report.wrote() ? "MOTD copied" : "Nothing was copied", report));
+        });
+        if (!started) error("Already reading the MOTD, wait a moment.");
     }
 }
