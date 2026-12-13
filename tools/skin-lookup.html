@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MC Skin Lookup</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#1a1a2e;color:#e0e0e0;display:flex;justify-content:center;padding:40px}
+.wrap{max-width:600px;width:100%}
+h1{font-size:1.4rem;margin-bottom:16px;color:#a0c4ff}
+.row{display:flex;gap:8px;margin-bottom:16px}
+input{flex:1;padding:8px 12px;border:1px solid #333;border-radius:6px;background:#16213e;color:#e0e0e0;font-size:14px}
+button{padding:8px 20px;border:none;border-radius:6px;background:#0f3460;color:#e0e0e0;cursor:pointer;font-size:14px}
+button:hover{background:#1a4a8a}
+.error{color:#ff6b6b;margin-bottom:12px;font-size:13px}
+.result{display:none;margin-top:12px}
+label{display:block;font-size:12px;color:#888;margin-bottom:4px}
+textarea{width:100%;padding:8px;border:1px solid #333;border-radius:6px;background:#16213e;color:#e0e0e0;font-size:12px;font-family:monospace;resize:vertical}
+.copy-btn{margin-top:4px;margin-bottom:16px;font-size:12px;padding:4px 12px}
+.head-preview{margin-top:12px}
+.head-preview img{image-rendering:pixelated;width:64px;height:64px;border:1px solid #333;border-radius:4px}
+.preset{margin-top:16px;padding:12px;background:#16213e;border:1px solid #333;border-radius:6px}
+.preset label{color:#a0c4ff}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>MC Skin Lookup</h1>
+<div class="row">
+<input id="name" placeholder="Player name" autofocus>
+<button onclick="lookup()">Lookup</button>
+</div>
+<div class="error" id="err"></div>
+<div class="result" id="res">
+<label>UUID</label>
+<textarea id="uuid" rows="1" readonly></textarea>
+<button class="copy-btn" onclick="copy('uuid')">Copy</button>
+
+<label>Value (base64 texture)</label>
+<textarea id="val" rows="3" readonly></textarea>
+<button class="copy-btn" onclick="copy('val')">Copy</button>
+
+<label>Signature</label>
+<textarea id="sig" rows="4" readonly></textarea>
+<button class="copy-btn" onclick="copy('sig')">Copy</button>
+
+<div class="head-preview">
+<label>Skin preview</label>
+<img id="head" src="" alt="head">
+</div>
+
+<label>Texture hash</label>
+<textarea id="texhash" rows="1" readonly></textarea>
+<button class="copy-btn" onclick="copy('texhash')">Copy</button>
+
+<div class="preset">
+<label>Skin preset (skinsrestorer-skin)</label>
+<textarea id="preset" rows="2" readonly></textarea>
+<button class="copy-btn" onclick="copy('preset')">Copy</button>
+</div>
+
+<div class="preset">
+<label>Skull preset (skinsrestorer-skull)</label>
+<textarea id="skullpreset" rows="2" readonly></textarea>
+<button class="copy-btn" onclick="copy('skullpreset')">Copy</button>
+</div>
+</div>
+</div>
+<script>
+async function lookup(){
+  const name=document.getElementById('name').value.trim();
+  const err=document.getElementById('err');
+  const res=document.getElementById('res');
+  err.textContent='';
+  res.style.display='none';
+  if(!name){err.textContent='Enter a player name';return}
+
+  try{
+    const r1=await fetch('/api/uuid/'+encodeURIComponent(name));
+    if(!r1.ok){err.textContent='Player not found ('+r1.status+')';return}
+    const j1=await r1.json();
+    const uuid=j1.id;
+    if(!uuid){err.textContent='Player not found';return}
+
+    const r2=await fetch('/api/profile/'+uuid);
+    if(!r2.ok){err.textContent='Profile fetch failed ('+r2.status+')';return}
+    const j2=await r2.json();
+    const tex=j2.properties&&j2.properties.find(p=>p.name==='textures');
+    if(!tex||!tex.signature){err.textContent='No signed texture found';return}
+
+    const dashed=uuid.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5');
+    document.getElementById('uuid').value=dashed;
+    document.getElementById('val').value=tex.value;
+    document.getElementById('sig').value=tex.signature;
+    document.getElementById('head').src='https://mc-heads.net/avatar/'+uuid+'/64';
+
+    let texHash='';
+    try{
+      const decoded=JSON.parse(atob(tex.value));
+      const skinUrl=decoded.textures&&decoded.textures.SKIN&&decoded.textures.SKIN.url;
+      if(skinUrl) texHash=skinUrl.split('/').pop();
+    }catch(e){}
+    document.getElementById('texhash').value=texHash;
+
+    const preset='["skinUpdateV3",'+JSON.stringify(tex.value)+','+JSON.stringify(tex.signature)+',false]';
+    document.getElementById('preset').value=preset;
+
+    const skullPreset='["giveSkull",'+JSON.stringify('{"text":"'+name+'"}')+','+JSON.stringify(texHash)+']';
+    document.getElementById('skullpreset').value=skullPreset;
+
+    res.style.display='block';
+  }catch(e){
+    err.textContent='Error: '+e.message;
+  }
+}
+
+function copy(id){
+  const el=document.getElementById(id);
+  navigator.clipboard.writeText(el.value);
+}
+
+document.getElementById('name').addEventListener('keydown',e=>{if(e.key==='Enter')lookup()});
+</script>
+</body>
+</html>

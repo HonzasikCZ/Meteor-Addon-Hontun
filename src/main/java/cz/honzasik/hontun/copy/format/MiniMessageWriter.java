@@ -7,9 +7,19 @@ import net.minecraft.ChatFormatting;
 import java.util.Objects;
 
 public final class MiniMessageWriter {
+    private static final String CITIZENS_CODES = "0123456789abcdefABCDEFklmnorKLMNORxX#";
+
     private MiniMessageWriter() {}
 
     public static String write(StyledText text, Notes notes) {
+        return write(text, notes, false);
+    }
+
+    public static String citizens(StyledText text, Notes notes) {
+        return write(text, notes, true);
+    }
+
+    private static String write(StyledText text, Notes notes, boolean citizens) {
         if (text.hasObjects() && notes != null) notes.add("sprite and head text objects could not be copied, they were left out");
         text = text.withoutObjects();
         StringBuilder sb = new StringBuilder();
@@ -18,11 +28,11 @@ public final class MiniMessageWriter {
             if (piece.gradient()) {
                 StyledText.Look look = piece.look();
                 if (!cur.equals(StyledText.Look.PLAIN)) sb.append("<reset>");
-                decorations(sb, StyledText.Look.PLAIN, look);
+                decorations(sb, StyledText.Look.PLAIN, look, citizens);
                 if (look.font() != null) sb.append("<font:").append(look.font()).append('>');
                 if (look.hasShadow()) sb.append("<shadow:#").append(rgba(look.shadow())).append('>');
                 sb.append("<gradient:#").append(LegacyWriter.hex6(piece.from())).append(":#").append(LegacyWriter.hex6(piece.to())).append('>');
-                sb.append(escape(piece.text())).append("</gradient>");
+                sb.append(escape(piece.text(), citizens)).append("</gradient>");
                 cur = uncolored(look);
                 continue;
             }
@@ -30,19 +40,19 @@ public final class MiniMessageWriter {
                 if (run.text().isEmpty()) continue;
                 StyledText.Look want = run.look();
                 if (run.text().isBlank() && !want.visibleOnSpace() && sameFrame(cur, want)) {
-                    sb.append(escape(run.text()));
+                    sb.append(escape(run.text(), citizens));
                     continue;
                 }
                 if (needsReset(cur, want)) {
                     sb.append("<reset>");
                     cur = StyledText.Look.PLAIN;
                 }
-                if (want.hasColor() && want.color() != cur.color()) sb.append(color(want.color()));
-                decorations(sb, cur, want);
+                if (want.hasColor() && want.color() != cur.color()) sb.append(color(want.color(), citizens));
+                decorations(sb, cur, want, citizens);
                 if (want.font() != null && !want.font().equals(cur.font())) sb.append("<font:").append(want.font()).append('>');
                 if (want.hasShadow() && (!cur.hasShadow() || cur.shadow() != want.shadow())) sb.append("<shadow:#").append(rgba(want.shadow())).append('>');
                 cur = want;
-                sb.append(escape(run.text()));
+                sb.append(escape(run.text(), citizens));
             }
         }
         if (!cur.equals(StyledText.Look.PLAIN)) sb.append("<reset>");
@@ -68,19 +78,20 @@ public final class MiniMessageWriter {
         return cur.hasShadow() && !want.hasShadow();
     }
 
-    private static void decorations(StringBuilder sb, StyledText.Look have, StyledText.Look want) {
-        if (want.bold() && !have.bold()) sb.append("<b>");
-        if (want.italic() && !have.italic()) sb.append("<i>");
-        if (want.underlined() && !have.underlined()) sb.append("<u>");
-        if (want.strikethrough() && !have.strikethrough()) sb.append("<st>");
-        if (want.obfuscated() && !have.obfuscated()) sb.append("<obf>");
+    private static void decorations(StringBuilder sb, StyledText.Look have, StyledText.Look want, boolean citizens) {
+        if (want.bold() && !have.bold()) sb.append(citizens ? "<bold>" : "<b>");
+        if (want.italic() && !have.italic()) sb.append(citizens ? "<italic>" : "<i>");
+        if (want.underlined() && !have.underlined()) sb.append(citizens ? "<underlined>" : "<u>");
+        if (want.strikethrough() && !have.strikethrough()) sb.append(citizens ? "<strikethrough>" : "<st>");
+        if (want.obfuscated() && !have.obfuscated()) sb.append(citizens ? "<obfuscated>" : "<obf>");
     }
 
-    private static String color(int rgb) {
+    private static String color(int rgb, boolean citizens) {
         ChatFormatting named = LegacyWriter.named(rgb);
         String name = named == null ? null : LegacyWriter.colorName(named);
-        if (name != null) return "<" + name + ">";
-        return "<#" + LegacyWriter.hex6(rgb) + ">";
+        String value = name != null ? name : "#" + LegacyWriter.hex6(rgb);
+        if (citizens) return "<color:" + value + ">";
+        return "<" + value + ">";
     }
 
     private static String rgba(int argb) {
@@ -88,16 +99,30 @@ public final class MiniMessageWriter {
     }
 
     public static String escape(String s) {
+        return escape(s, false);
+    }
+
+    private static String escape(String s, boolean citizens) {
         StringBuilder sb = new StringBuilder(s.length() + 4);
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
             char next = i + 1 < s.length() ? s.charAt(i + 1) : 0;
-            if (c == '<' || c == '\\') {
-                sb.append('\\').append(c);
+            if (c == '\\') {
+                sb.append("\\\\");
+                continue;
+            }
+            if (c == '<') {
+                sb.append("\\<");
+                if (citizens) sb.append("<bold></bold>");
                 continue;
             }
             sb.append(c);
-            if (c == '&' && next != 0 && ("0123456789abcdefklmnor#".indexOf(next) >= 0 || (next == 'x'))) sb.append("<b></b>");
+            if (c != '&' || next == 0) continue;
+            if (citizens) {
+                if (CITIZENS_CODES.indexOf(next) >= 0) sb.append("<bold></bold>");
+            } else if ("0123456789abcdefklmnor#".indexOf(next) >= 0 || next == 'x') {
+                sb.append("<b></b>");
+            }
         }
         return sb.toString();
     }

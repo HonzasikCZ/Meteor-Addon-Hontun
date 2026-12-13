@@ -173,7 +173,7 @@ public final class ResourcePackInfo {
         e.changedAt = now;
     }
 
-    static synchronized void result(UUID id, PackLoadFeedback.FinalResult result) {
+    public static synchronized void result(UUID id, PackLoadFeedback.FinalResult result) {
         if (result == null) return;
         if (beforeLogin) windowDone = true;
         Entry e = ENTRIES.get(id);

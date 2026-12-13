@@ -81,7 +81,12 @@ public class CaptchaSolver extends Module {
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
-        boolean pressed = solveKey.get().isSet() && solveKey.get().isPressed();
+        boolean pressed;
+        try {
+            pressed = solveKey.get().isSet() && solveKey.get().isPressed();
+        } catch (ArrayIndexOutOfBoundsException e) {
+            pressed = false;
+        }
         boolean force = pressed && !prevPressed;
         prevPressed = pressed;
 

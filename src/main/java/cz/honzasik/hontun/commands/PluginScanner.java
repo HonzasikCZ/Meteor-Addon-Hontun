@@ -5,23 +5,25 @@ import com.mojang.brigadier.tree.CommandNode;
 import cz.honzasik.hontun.utils.HontunChat;
 import cz.honzasik.hontun.utils.MCUtil;
 import cz.honzasik.hontun.utils.Oversize;
+import cz.honzasik.hontun.utils.ScanTarget;
+import cz.honzasik.hontun.utils.ServerQuery;
 import net.fabricmc.loader.api.FabricLoader;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket;
 import net.minecraft.network.protocol.game.ServerboundCommandSuggestionPacket;
 
+import java.net.InetSocketAddress;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,10 +50,15 @@ public class PluginScanner {
         "antixrayheuristics", "grimac", "grim", "themis", "foxaddition", "guardianac", "ggintegrity",
         "lightanticheat", "anarchyexploitfixes", "polar", "intave",
 
-        "antispoof", "lpx", "exploitfixer", "coffeeprotect", "pl-hide-pro", "plhidepro",
+        "antispoof", "lpx", "exploitfixer", "coffeeprotect", "pl-hide-pro", "plhidepro", "commandwhitelist",
         "antihealthindicator", "sonar", "foxgate", "foxgateplus",
         "polarloader", "fairplay", "cultac", "angleguard", "totemguard", "realac",
-        "karhu", "karhuac", "verus", "grizzly");
+        "karhu", "karhuac", "verus", "grizzly", "kratos", "kratosbedrockcontrol", "baritoneremover",
+        "pl-hide", "proantitab", "commandblocker", "noplugins", "advancedplhide", "easycommandblocker", "hideplugins",
+        "tabcompletefilter", "commandhider", "commanddefender", "commandblockerpro", "sunshinecommandguard",
+        "antipluginlookup",
+        "orebfuscator", "raytraced-entity-culling", "raytraced-antixray", "raytraced-tile-culling", "nemesis",
+        "nemesishideentity", "nemesishidestructures", "nemesisantifreecam");
 
     private static final int SENDS_PER_TICK = 3;
     private static final int TIMEOUT_TICKS = 120;
@@ -69,10 +76,15 @@ public class PluginScanner {
     private final Deque<String> enumQueue = new ArrayDeque<>();
 
     private final Set<String> onlinePlayers = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> versions = new ConcurrentHashMap<>();
+    private final Set<String> sources = ConcurrentHashMap.newKeySet();
+    private volatile boolean queryPending = false;
+    private volatile ServerQuery.Result lastQuery;
 
     private final List<Consumer<List<String>>> finishListeners = new CopyOnWriteArrayList<>();
 
     private volatile boolean active = false;
+    private volatile ScanTarget target = ScanTarget.MAIN;
     private volatile boolean fallbackBypass = false;
     private volatile long deadlineTick = 0;
     private volatile long lastActivityTick = 0;
@@ -84,6 +96,14 @@ public class PluginScanner {
     public boolean running() { return active; }
 
     public boolean scanned() { return scanned; }
+
+    public String version(String name) {
+        return name == null ? null : versions.get(name.toLowerCase(Locale.ROOT));
+    }
+
+    public ServerQuery.Result query() { return lastQuery; }
+
+    public Set<String> sources() { return Set.copyOf(sources); }
 
     public List<String> results() {
         List<String> list = new ArrayList<>(found);
@@ -118,47 +138,101 @@ public class PluginScanner {
     }
 
     public void run(boolean namespace, boolean version, boolean bypass, boolean fallbackBypass) {
-        ClientPacketListener conn = MCUtil.getPlayNetHandler();
-        if (conn == null) { ChatUtils.error("Not connected to a server."); return; }
-        if (active) { ChatUtils.warning("A plugin scan is already running."); return; }
+        run(namespace, version, bypass, fallbackBypass, namespace && version);
+    }
+
+    public void run(boolean namespace, boolean version, boolean bypass, boolean fallbackBypass, boolean query) {
+        run(ScanTarget.MAIN, namespace, version, bypass, fallbackBypass, query);
+    }
+
+    public ScanTarget target() { return target; }
+
+    public boolean run(ScanTarget t, boolean namespace, boolean version, boolean bypass, boolean fallbackBypass, boolean query) {
+        if (t == null || !t.live()) { if (t == null || t.chat()) ChatUtils.error("Not connected to a server."); return false; }
+        if (active) { if (t.chat()) ChatUtils.warning("A plugin scan is already running."); return false; }
+        target = t;
 
         found.clear();
         skipped.set(0);
         versionPending.clear();
         enumPending.clear();
         enumQueue.clear();
+        versions.clear();
+        sources.clear();
+        lastQuery = null;
+        queryPending = false;
         this.fallbackBypass = fallbackBypass;
 
         onlinePlayers.clear();
-        for (PlayerInfo pi : conn.getOnlinePlayers()) {
-            String n = pi.getProfile().name();
+        for (String n : t.players(false)) {
             if (n != null && !n.isBlank()) onlinePlayers.add(n.toLowerCase());
         }
 
         if (namespace) {
-            for (CommandNode<?> node : conn.getCommands().getRoot().getChildren()) addNamespace(node.getName());
+            com.mojang.brigadier.CommandDispatcher<?> tree = t.commands();
+            if (tree != null) for (CommandNode<?> node : tree.getRoot().getChildren()) addNamespace(node.getName());
+            if (!found.isEmpty()) sources.add("tree");
         }
         if (version) {
             for (String probe : VERSION_PROBES) {
                 int id = nextId++;
                 versionPending.add(id);
-                conn.send(new ServerboundCommandSuggestionPacket(id, probe));
+                t.send(new ServerboundCommandSuggestionPacket(id, probe));
             }
         }
         if (bypass) queueBypassProbes();
+        if (query) {
+            InetSocketAddress at = ServerQuery.current(t);
+            if (at != null) {
+                queryPending = true;
+                ServerQuery.fetch(at).whenComplete((r, err) -> MCUtil.MC.execute(() -> onQuery(r)));
+            }
+        }
 
-        boolean async = version || bypass;
+        boolean async = version || bypass || queryPending;
         if (!async) {
             finishOrFallback();
-            return;
+            return true;
         }
 
         active = true;
         long now = MCUtil.MC.clientTickCount;
         deadlineTick = now + TIMEOUT_TICKS;
         lastActivityTick = now;
-        ChatUtils.info("Scanning plugins%s%s%s ...",
-            namespace ? " [tree]" : "", version ? " [version]" : "", bypass ? " [bypass]" : "");
+        if (t.chat()) ChatUtils.info("Scanning plugins%s%s%s%s ...",
+            namespace ? " [tree]" : "", version ? " [version]" : "", bypass ? " [bypass]" : "", queryPending ? " [query]" : "");
+        return true;
+    }
+
+    public void reset(ScanTarget t) {
+        if (target != t) return;
+        active = false;
+        found.clear();
+        skipped.set(0);
+        versionPending.clear();
+        enumPending.clear();
+        enumQueue.clear();
+        versions.clear();
+        sources.clear();
+        onlinePlayers.clear();
+        lastQuery = null;
+        queryPending = false;
+        fallbackBypass = false;
+        scanned = false;
+        target = ScanTarget.MAIN;
+    }
+
+    private void onQuery(ServerQuery.Result r) {
+        lastQuery = r;
+        if (active && r != null && r.open()) {
+            for (ServerQuery.Plugin p : r.plugins()) {
+                if (found.contains(p.name())) found.remove(p.name());
+                if (keep(p.name()) && !p.version().isEmpty()) versions.put(p.name().toLowerCase(Locale.ROOT), p.version());
+            }
+            if (!r.plugins().isEmpty()) sources.add("query");
+        }
+        queryPending = false;
+        lastActivityTick = MCUtil.MC.clientTickCount;
     }
 
     private void queueBypassProbes() {
@@ -189,13 +263,14 @@ public class PluginScanner {
         }
     }
 
-    private void keep(String name) {
+    private boolean keep(String name) {
         if (name.length() <= MAX_NAME && (found.size() < MAX_FOUND || found.contains(name))) {
             found.add(name);
-            return;
+            return true;
         }
         skipped.incrementAndGet();
         Oversize.item(OVERSIZE, name);
+        return false;
     }
 
     public int skipped() { return skipped.get(); }
@@ -221,8 +296,8 @@ public class PluginScanner {
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (!active) return;
-        ClientPacketListener conn = MCUtil.getPlayNetHandler();
-        if (conn == null) { active = false; return; }
+        ScanTarget t = target;
+        if (!t.live()) { active = false; return; }
 
         long now = MCUtil.MC.clientTickCount;
 
@@ -231,14 +306,14 @@ public class PluginScanner {
             String buf = enumQueue.poll();
             int id = nextId++;
             enumPending.add(id);
-            conn.send(new ServerboundCommandSuggestionPacket(id, buf));
+            t.send(new ServerboundCommandSuggestionPacket(id, buf));
             sent++;
             lastActivityTick = now;
         }
 
         boolean drained = enumQueue.isEmpty();
-        boolean noPending = versionPending.isEmpty() && enumPending.isEmpty();
-        boolean idle = now - lastActivityTick > IDLE_TIMEOUT_TICKS;
+        boolean noPending = versionPending.isEmpty() && enumPending.isEmpty() && !queryPending;
+        boolean idle = now - lastActivityTick > IDLE_TIMEOUT_TICKS && !queryPending;
 
         if ((drained && noPending) || now >= deadlineTick || (drained && idle)) {
             finishOrFallback();
@@ -248,8 +323,7 @@ public class PluginScanner {
     private void finishOrFallback() {
         if (found.isEmpty() && fallbackBypass) {
             fallbackBypass = false;
-            ClientPacketListener conn = MCUtil.getPlayNetHandler();
-            if (conn == null) { complete(); return; }
+            if (!target.live()) { complete(); return; }
             versionPending.clear();
             enumPending.clear();
             enumQueue.clear();
@@ -258,7 +332,7 @@ public class PluginScanner {
             long now = MCUtil.MC.clientTickCount;
             deadlineTick = now + TIMEOUT_TICKS;
             lastActivityTick = now;
-            ChatUtils.warning("Default scan found nothing — trying the plugin hider bypass...");
+            if (target.chat()) ChatUtils.warning("Default scan found nothing — trying the plugin hider bypass...");
             return;
         }
         complete();
@@ -267,6 +341,11 @@ public class PluginScanner {
     @EventHandler
     private void onPacketReceive(PacketEvent.Receive event) {
         if (!(event.packet instanceof ClientboundCommandSuggestionsPacket packet)) return;
+        suggestions(ScanTarget.MAIN, packet);
+    }
+
+    public void suggestions(ScanTarget from, ClientboundCommandSuggestionsPacket packet) {
+        if (from != target) return;
         int id = packet.id();
 
         if (versionPending.remove(id)) {
@@ -279,28 +358,42 @@ public class PluginScanner {
                 sugg.add(name);
             }
             if (!playerCompletion) {
+                int before = found.size();
                 for (String n : sugg) keep(n);
+                if (found.size() > before) sources.add("version");
             }
             lastActivityTick = MCUtil.MC.clientTickCount;
             return;
         }
 
         if (enumPending.remove(id)) {
+            int before = found.size();
             for (Suggestion s : packet.toSuggestions().getList()) {
                 addPluginCandidate(s.getText());
             }
+            if (found.size() > before) sources.add("bypass");
             lastActivityTick = MCUtil.MC.clientTickCount;
         }
     }
 
+    public static String queryLine(ServerQuery.Result q) {
+        if (!q.open()) return "no answer, enable-query is off or the port is closed";
+        String soft = q.software().isBlank() ? "open" : q.software();
+        if (!q.plugins().isEmpty()) return soft + ", " + q.plugins().size() + (q.plugins().size() == 1 ? " plugin" : " plugins");
+        return soft + (q.pluginsHidden() ? ", plugin list turned off" : ", no plugins listed");
+    }
+
     private void print() {
         scanned = true;
+        if (!target.chat()) return;
         List<String> list = new ArrayList<>(found);
         list.sort(String.CASE_INSENSITIVE_ORDER);
         int cut = skipped.get();
         String where = Oversize.where(OVERSIZE);
+        ServerQuery.Result q = lastQuery;
         MCUtil.forceMainThread(() -> {
             if (cut > 0) ChatUtils.sendMsg(HontunChat.light(cut + " suggested names were not listed (over " + MAX_FOUND + " names or longer than " + MAX_NAME + " chars), see " + where));
+            if (q != null) ChatUtils.sendMsg(HontunChat.light("Query: ").append(HontunChat.value(queryLine(q))));
             if (list.isEmpty()) {
                 ChatUtils.warning("No plugins found.");
                 return;

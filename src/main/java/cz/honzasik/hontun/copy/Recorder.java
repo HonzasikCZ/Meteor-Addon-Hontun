@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.copy;
 
+import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.copy.capture.Motion;
 import cz.honzasik.hontun.copy.capture.SidebarCapture;
 import cz.honzasik.hontun.mixin.client.copy.PlayerTabOverlayAccessor;
@@ -115,7 +116,12 @@ public final class Recorder {
     private void finish(Result result) {
         Consumer<Result> callback = done;
         done = null;
-        if (callback != null) callback.accept(result);
+        if (callback == null) return;
+        try {
+            callback.accept(result);
+        } catch (Throwable t) {
+            Hontun.LOG.warn("[Hontun] copy export failed", t);
+        }
     }
 
     private void sample(long now) {

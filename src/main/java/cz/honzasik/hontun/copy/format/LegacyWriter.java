@@ -23,6 +23,14 @@ public final class LegacyWriter {
             return false;
         }
 
+        default String noColor() {
+            return "&f";
+        }
+
+        default char prefix() {
+            return '&';
+        }
+
         default GradientFit.Curve curve() {
             return null;
         }
@@ -109,21 +117,25 @@ public final class LegacyWriter {
         StringBuilder sb = new StringBuilder();
         if (look.hasColor()) {
             ChatFormatting named = named(look.color());
-            sb.append(named != null ? "&" + code(named) : d.hex(look.color()));
+            sb.append(named != null ? d.prefix() + "" + code(named) : d.hex(look.color()));
         } else {
-            sb.append("&f");
+            sb.append(d.noColor());
         }
-        sb.append(decorations(look));
+        sb.append(decorations(look, d.prefix()));
         return sb.toString();
     }
 
     public static String decorations(StyledText.Look look) {
+        return decorations(look, '&');
+    }
+
+    public static String decorations(StyledText.Look look, char prefix) {
         StringBuilder sb = new StringBuilder();
-        if (look.obfuscated()) sb.append("&k");
-        if (look.bold()) sb.append("&l");
-        if (look.strikethrough()) sb.append("&m");
-        if (look.underlined()) sb.append("&n");
-        if (look.italic()) sb.append("&o");
+        if (look.obfuscated()) sb.append(prefix).append('k');
+        if (look.bold()) sb.append(prefix).append('l');
+        if (look.strikethrough()) sb.append(prefix).append('m');
+        if (look.underlined()) sb.append(prefix).append('n');
+        if (look.italic()) sb.append(prefix).append('o');
         return sb.toString();
     }
 

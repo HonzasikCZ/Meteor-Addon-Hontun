@@ -6,6 +6,7 @@ import cz.honzasik.hontun.modules.ChannelFetcher;
 import cz.honzasik.hontun.utils.CookieObserver;
 import cz.honzasik.hontun.utils.RealVersion;
 import cz.honzasik.hontun.utils.ResourcePackInfo;
+import cz.honzasik.hontun.utils.ScanTarget;
 import cz.honzasik.hontun.utils.ServerSoftware;
 import cz.honzasik.hontun.utils.VersionKeeper;
 import cz.honzasik.hontun.utils.WorldInfo;
@@ -71,6 +72,10 @@ public final class SnapshotCollector {
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (!HopTracker.playing() || System.currentTimeMillis() < nextAt) return;
+        sample(false);
+    }
+
+    public static void sampleNow() {
         sample(false);
     }
 
@@ -188,8 +193,14 @@ public final class SnapshotCollector {
         }
 
         int cookies = 0, channels = 0;
+        List<String> channelNames = List.of(), cookieNames = List.of();
         try {
-            cookies = CookieObserver.list().size();
+            List<String> ck = new ArrayList<>();
+            for (CookieObserver.View v : CookieObserver.list()) {
+                if (v.key() != null && !v.key().isBlank()) ck.add(v.key());
+            }
+            cookies = ck.size();
+            cookieNames = ck.stream().distinct().sorted(String.CASE_INSENSITIVE_ORDER).limit(LogModel.MAX_LIST).toList();
             Set<String> all = new LinkedHashSet<>();
             synchronized (ChannelFetcher.REGISTERED) {
                 all.addAll(ChannelFetcher.REGISTERED);
@@ -198,12 +209,13 @@ public final class SnapshotCollector {
                 all.addAll(ChannelFetcher.SEEN);
             }
             channels = all.size();
+            channelNames = all.stream().sorted().limit(LogModel.MAX_LIST).toList();
         } catch (Throwable ignored) {
         }
 
         return new LogModel.Snapshot(software, family, r == null ? "" : str(r.confidence()), origin, r == null ? "" : str(r.brand()),
                 proxy, rewrites, version, why, exact, ac, acConfidence, acSource, acNone, world, levels, maxPlayers, view, simulation,
-                secure, hardcore, plugins, players, packs, cookies, channels);
+                secure, hardcore, plugins, players, packs, cookies, channels, channelNames, cookieNames);
     }
 
     private static boolean rewrites(ServerSoftware.Result r, String proxy) {
@@ -217,14 +229,24 @@ public final class SnapshotCollector {
 
     private static List<String> players(Minecraft mc) {
         ClientPacketListener c = mc.getConnection();
-        if (c == null) return List.of();
-        String own = c.getLocalGameProfile() == null ? "" : str(c.getLocalGameProfile().name());
         List<String> out = new ArrayList<>();
-        for (PlayerInfo p : c.getListedOnlinePlayers()) {
-            String n = p.getProfile().name();
-            if (n == null || n.equalsIgnoreCase(own) || !PLAYER.matcher(n).matches()) continue;
-            out.add(n);
-            if (out.size() >= 4 * LogModel.MAX_PLAYERS) break;
+        if (c == null) {
+            ScanTarget scout = ScanTarget.detached();
+            if (scout == null) return List.of();
+            String own = str(scout.selfName());
+            for (String n : scout.players(true)) {
+                if (n == null || n.equalsIgnoreCase(own) || !PLAYER.matcher(n).matches()) continue;
+                out.add(n);
+                if (out.size() >= 4 * LogModel.MAX_PLAYERS) break;
+            }
+        } else {
+            String own = c.getLocalGameProfile() == null ? "" : str(c.getLocalGameProfile().name());
+            for (PlayerInfo p : c.getListedOnlinePlayers()) {
+                String n = p.getProfile().name();
+                if (n == null || n.equalsIgnoreCase(own) || !PLAYER.matcher(n).matches()) continue;
+                out.add(n);
+                if (out.size() >= 4 * LogModel.MAX_PLAYERS) break;
+            }
         }
         out.sort(String.CASE_INSENSITIVE_ORDER);
         return out.size() > LogModel.MAX_PLAYERS ? List.copyOf(out.subList(0, LogModel.MAX_PLAYERS)) : List.copyOf(out);

@@ -17,6 +17,7 @@ import cz.honzasik.hontun.utils.HontunTheme;
 import cz.honzasik.hontun.utils.Oversize;
 import cz.honzasik.hontun.utils.RealVersion;
 import cz.honzasik.hontun.utils.ResourcePackInfo;
+import cz.honzasik.hontun.utils.ServerQuery;
 import cz.honzasik.hontun.utils.ServerSoftware;
 import cz.honzasik.hontun.utils.VersionKeeper;
 import cz.honzasik.hontun.utils.WorldInfo;
@@ -58,12 +59,19 @@ final class ServerPages {
         "nocheatplus", "negativity", "warden", "horizon", "vulcan", "abc", "spartan", "kauri", "anticheatreloaded",
         "witherac", "godseye", "matrix", "wraith", "antixrayheuristics", "grimac", "grim", "themis", "foxaddition",
         "guardianac", "ggintegrity", "lightanticheat", "polar", "intave", "polarloader", "fairplay", "cultac",
-        "angleguard", "totemguard", "realac", "karhu", "karhuac", "verus", "grizzly");
+        "angleguard", "totemguard", "realac", "karhu", "karhuac", "verus", "grizzly", "kratos",
+        "kratosbedrockcontrol", "baritoneremover");
     private static final Set<String> ANTIEXPLOIT = Set.of(
         "illegalstack", "exploitsx", "anarchyexploitfixes", "exploitfixer", "coffeeprotect", "lpx", "antispoof",
         "antihealthindicator", "sonar", "foxgate", "foxgateplus");
-    private static final Set<String> HIDERS = Set.of("pl-hide-pro", "plhidepro");
-    private static final String[] CATEGORIES = {"Anticheat", "Anti-exploit", "Plugin hider", "Other"};
+    private static final Set<String> ANTIXRAY = Set.of(
+        "orebfuscator", "raytraced-entity-culling", "raytraced-antixray", "raytraced-tile-culling", "nemesis",
+        "nemesishideentity", "nemesishidestructures", "nemesisantifreecam");
+    private static final Set<String> HIDERS = Set.of(
+        "pl-hide-pro", "plhidepro", "commandwhitelist", "pl-hide", "proantitab", "commandblocker", "noplugins",
+        "advancedplhide", "easycommandblocker", "hideplugins", "tabcompletefilter", "commandhider", "commanddefender",
+        "commandblockerpro", "sunshinecommandguard", "antipluginlookup");
+    private static final String[] CATEGORIES = {"Anticheat", "Anti-xray", "Anti-exploit", "Plugin hider", "Other"};
     private static final Pattern PACK = Pattern.compile("^(\\S+) \\((.+)\\)$");
     private static final Pattern PERM = Pattern.compile("^(\\S+) \\((.+)\\)$");
     private static final Pattern CMD = Pattern.compile("\\(([^\\s()]+) command\\)");
@@ -137,10 +145,11 @@ final class ServerPages {
 
     static String category(String name) {
         String low = name.toLowerCase(Locale.ROOT);
-        if (HIDERS.contains(low) || low.contains("pluginhid") || low.startsWith("plhide")) return CATEGORIES[2];
-        if (ANTIEXPLOIT.contains(low) || low.contains("exploit")) return CATEGORIES[1];
+        if (HIDERS.contains(low) || low.contains("pluginhid") || low.startsWith("plhide")) return CATEGORIES[3];
+        if (ANTIEXPLOIT.contains(low) || low.contains("exploit")) return CATEGORIES[2];
+        if (ANTIXRAY.contains(low)) return CATEGORIES[1];
         if (ANTICHEAT.contains(low) || low.contains("anticheat")) return CATEGORIES[0];
-        return CATEGORIES[3];
+        return CATEGORIES[4];
     }
 
     static int t6(int sm, int m2, int m1, int hv, int va, int te) {
@@ -674,8 +683,8 @@ final class ServerPages {
             int flagged = 0, ac = 0;
             for (String p : names) {
                 String cat = category(p);
-                if (!cat.equals(CATEGORIES[3])) flagged++;
-                if (cat.equals(CATEGORIES[0]) || cat.equals(CATEGORIES[1])) ac++;
+                if (!cat.equals(CATEGORIES[4])) flagged++;
+                if (cat.equals(CATEGORIES[0]) || cat.equals(CATEGORIES[1]) || cat.equals(CATEGORIES[2])) ac++;
             }
             String summary = !smog ? names.size() + " found, " + flagged + " anticheat, anti-exploit or hider"
                     : names.isEmpty() ? "None found" : names.size() + " found" + (ac > 0 ? ", " + ac + " anticheat or exploit" : "");
@@ -788,7 +797,7 @@ final class ServerPages {
                 int i = c * rows + r;
                 if (i >= shown) continue;
                 String n = names.get(i), cat = category(n);
-                boolean flag = !cat.equals(CATEGORIES[3]);
+                boolean flag = !cat.equals(CATEGORIES[4]);
                 l.at(c * cw).t(n, flag ? Paint.acc() : Paint.sub(), Math.max(20, cw - 6 - (flag && iw > 0 ? iw + 4 : 0)));
                 if (!flag) continue;
                 l.last().tip(List.of(Paint.c(n), Paint.c(cat)));
@@ -1443,7 +1452,7 @@ final class ServerPages {
         String bypass = "Plugin hider bypass";
         int scanW = btnW(scan), bypassW = btnW(bypass);
         Doc.Line h = title(d, "Plugins");
-        sum(h, running ? "scanning…" : ps.scanned() ? list.size() + " found by the command tree and /version suggestions" : "not scanned",
+        sum(h, running ? "scanning…" : ps.scanned() ? list.size() + " found" + foundBy(ps.sources()) : "not scanned",
                 Paint.dim(), w - scanW - btnGap() - bypassW - 8 - h.cur);
         d.buttons.add(new Doc.Btn(scan, h, 0, scanW, running ? null : () -> ps.run(true, true, false, true), Paint.REFRESH));
         d.buttons.add(new Doc.Btn(bypass, h, scanW + btnGap(), bypassW, running ? null : () -> ps.run(false, false, true, false), Paint.SEARCH));
@@ -1479,6 +1488,17 @@ final class ServerPages {
         note(d, "The bypass enumerates /help and /execute run suggestions. Use it when the server hides its plugins.");
     }
 
+    private static String foundBy(Set<String> sources) {
+        List<String> by = new ArrayList<>();
+        if (sources.contains("tree")) by.add("the command tree");
+        if (sources.contains("version")) by.add("/version suggestions");
+        if (sources.contains("bypass")) by.add("the bypass");
+        if (sources.contains("query")) by.add("Query");
+        if (by.isEmpty()) return "";
+        if (by.size() == 1) return " by " + by.getFirst();
+        return " by " + String.join(", ", by.subList(0, by.size() - 1)) + " and " + by.getLast();
+    }
+
     private static void pluginGrid(Doc d, List<String> names, int w) {
         List<String> sorted = new ArrayList<>(names);
         sorted.sort(String.CASE_INSENSITIVE_ORDER);
@@ -1493,7 +1513,7 @@ final class ServerPages {
                     if (i >= n) continue;
                     String name = sorted.get(i);
                     String cat = category(name);
-                    boolean flag = !cat.equals(CATEGORIES[3]);
+                    boolean flag = !cat.equals(CATEGORIES[4]);
                     int x = c * (cw + 6), tx = flag ? 10 : 7;
                     if (flag) row.put(new FlagCell(), x, 0, cw);
                     Doc.Line cell = new Doc.Line(20);
@@ -1517,7 +1537,7 @@ final class ServerPages {
                 if (r > 0 && rules) l.segs.add(new int[]{x, cw});
                 String name = sorted.get(i);
                 String cat = category(name);
-                pluginCell(l, x, name, cat, !cat.equals(CATEGORIES[3]), cw, pg);
+                pluginCell(l, x, name, cat, !cat.equals(CATEGORIES[4]), cw, pg);
             }
             well.inner.add(l);
         }
@@ -1528,8 +1548,12 @@ final class ServerPages {
         String tag = cat.toLowerCase(Locale.ROOT);
         int pw = flag ? Paint.pillWidth(Paint.c(tag), Paint.ACC, Paint.ANTICHEAT) + pg : 0;
         l.at(x).t(name, flag ? Paint.acc() : Paint.sub(), Math.max(20, max - pw));
-        if (!flag) return;
-        l.last().tip(List.of(Paint.c(name), Paint.c(cat)));
+        String ver = PluginScanner.INSTANCE.version(name);
+        if (!flag) {
+            if (ver != null) l.last().tip(List.of(Paint.c(name), Paint.c("Version " + ver + ", from Query")));
+            return;
+        }
+        l.last().tip(ver != null ? List.of(Paint.c(name), Paint.c(cat), Paint.c("Version " + ver + ", from Query")) : List.of(Paint.c(name), Paint.c(cat)));
         l.sp(pg).p(tag, Paint.ACC, Paint.ANTICHEAT);
     }
 
@@ -1747,6 +1771,11 @@ final class ServerPages {
                 rl.t(String.valueOf(found), Paint.sub()).t(found == 1 ? " name, " : " names, ", Paint.dim());
                 if (hn > 0) rl.t(String.valueOf(hn), Paint.sub()).t(" not in the tab list", Paint.dim());
                 else rl.t("all in the tab list", Paint.dim());
+            }
+            int fq = roster.fromQuery();
+            if (fq > 0) {
+                Doc.Line fl = next(facts, "From Query", kw);
+                fl.t(String.valueOf(fq), Paint.sub()).t(fq == 1 ? " name the suggestions did not give" : " names the suggestions did not give", Paint.dim(), Math.max(20, w - fl.cur));
             }
         }
         for (Doc.Line r : facts) d.add(r);
@@ -1987,6 +2016,11 @@ final class ServerPages {
         gapTo(d, y + 12);
         d.add(new Doc.Sep(Paint.vanilla() ? 15 : 13, 0, HontunTheme.smog() ? Doc.FADE : Doc.RULE));
 
+        packSection(s, d, w, kw, proxy);
+        querySection(d, w, kw);
+    }
+
+    private static void packSection(ServerInfoScreen s, Doc d, int w, int kw, String proxy) {
         int rpy = height(d.full) + 1;
         List<ResourcePackInfo.Pack> packs = packs(proxy);
         Doc.Line rh = head("Resource pack");
@@ -2011,6 +2045,52 @@ final class ServerPages {
             }
             packRows(s, d, w, kw, p.url(), p.hash(), p.prompt(), p);
         }
+    }
+
+    private static void querySection(Doc d, int w, int kw) {
+        InetSocketAddress at = ServerQuery.current();
+        if (at == null) return;
+        String host = at.getAddress().getHostAddress();
+        ServerQuery.View v = ServerQuery.get(host, at.getPort());
+        ServerQuery.Result q = v.result();
+        d.add(new Doc.Gap(13));
+        d.add(new Doc.Sep(Paint.vanilla() ? 15 : 13, 0, HontunTheme.smog() ? Doc.FADE : Doc.RULE));
+        int qy = height(d.full) + 1;
+        Doc.Line qh = head("Query");
+        String state = q == null ? v.loading() ? "Asking the server" : "Not asked yet"
+                : q.open() ? "Open, " + q.latency() + " ms" : v.loading() ? "Asking the server" : "Not open";
+        sum(qh, state, Paint.sub(), 0);
+        d.add(qh);
+        gapTo(d, qy + t6(20, 20, 17, 20, 17, 18));
+        if (q == null || !q.open()) {
+            Doc.Note n = Doc.note("GameSpy4 Query on UDP port " + at.getPort() + (q == null ? " is being asked." : " did not answer. Servers turn it on with enable-query, and DDoS protection usually blocks it."));
+            n.measure(w);
+            d.add(n);
+            return;
+        }
+        List<Doc.Line> rows = new ArrayList<>();
+        if (!q.software().isBlank()) next(rows, "Software", kw).t(q.software(), Paint.sub(), w - kw);
+        if (!q.version().isBlank()) next(rows, "Version", kw).t(q.version(), Paint.sub(), w - kw);
+        if (!q.map().isBlank()) next(rows, "World", kw).t(q.map(), Paint.sub(), w - kw);
+        if (q.players() >= 0) {
+            Doc.Line pl = next(rows, "Players", kw).t(q.players() + (q.maxPlayers() >= 0 ? " / " + q.maxPlayers() : ""), Paint.sub());
+            if (!q.names().isEmpty()) {
+                String names = q.names().size() + (q.names().size() == 1 ? " name listed" : " names listed");
+                pl.sp(kvGap()).t(names, Paint.dim(), w - kw - pl.cur);
+                List<Component> tip = new ArrayList<>();
+                for (int i = 0; i < Math.min(30, q.names().size()); i++) tip.add(Paint.c(q.names().get(i)));
+                if (q.names().size() > 30) tip.add(Paint.c("and " + (q.names().size() - 30) + " more"));
+                pl.last().tip(tip);
+            }
+        }
+        String plugins = !q.plugins().isEmpty() ? plural(q.plugins().size(), "plugin", "plugins") + " listed, see Plugins"
+                : q.pluginsHidden() ? "The plugin list is turned off" : "None listed";
+        next(rows, "Plugins", kw).t(plugins, Paint.sub(), w - kw);
+        if (!q.hostIp().isBlank() && !"0.0.0.0".equals(q.hostIp())) {
+            next(rows, "Listens on", kw).t(q.hostIp() + (q.hostPort() > 0 ? ":" + q.hostPort() : ""), Paint.sub(), w - kw);
+        }
+        for (Doc.Line l : rows) d.add(l);
+        if (!rows.isEmpty()) edge(d, rows.getFirst(), rows.getLast());
     }
 
     private static List<ResourcePackInfo.Pack> packs(String proxy) {

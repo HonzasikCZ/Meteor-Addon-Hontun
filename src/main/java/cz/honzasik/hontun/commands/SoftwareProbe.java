@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.commands;
 
+import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.utils.CookieObserver;
 import cz.honzasik.hontun.utils.FreshFreeze;
 import cz.honzasik.hontun.utils.HontunChat;
@@ -18,6 +19,7 @@ import meteordevelopment.orbit.EventHandler;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.protocol.status.ClientStatusPacketListener;
 
 public class SoftwareProbe {
     public static final SoftwareProbe INSTANCE = new SoftwareProbe();
@@ -37,8 +39,13 @@ public class SoftwareProbe {
 
     @EventHandler
     private void onPacketReceive(PacketEvent.Receive event) {
-        ServerSoftware.observe(event.packet);
-        CookieObserver.observe(event.packet, event.connection);
+        if (event.connection != null && event.connection.getPacketListener() instanceof ClientStatusPacketListener) return;
+        try {
+            ServerSoftware.observe(event.packet);
+            CookieObserver.observe(event.packet, event.connection);
+        } catch (Throwable t) {
+            Hontun.LOG.warn("[Hontun] software probe failed on {}", event.packet.type(), t);
+        }
     }
 
     @EventHandler

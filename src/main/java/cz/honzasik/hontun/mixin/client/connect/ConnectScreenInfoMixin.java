@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.mixin.client.connect;
 
+import cz.honzasik.hontun.bot.ScoutTask;
 import cz.honzasik.hontun.gui.join.JoinView;
 import cz.honzasik.hontun.serverlog.HopTracker;
 import cz.honzasik.hontun.utils.ConnectTracker;
@@ -30,6 +31,7 @@ public abstract class ConnectScreenInfoMixin {
     private static void hontun$seedTracker(Screen parent, Minecraft minecraft, ServerAddress hostAndPort,
                                            ServerData data, boolean isQuickPlay, TransferState transferState,
                                            CallbackInfo ci) {
+        ScoutTask.mainConnecting();
         if (transferState == null) HopTracker.connecting();
         if (minecraft.gui.screen() instanceof ConnectScreen) return;
 

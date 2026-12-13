@@ -4,16 +4,17 @@ import com.mojang.brigadier.suggestion.Suggestion;
 import cz.honzasik.hontun.utils.HontunChat;
 import cz.honzasik.hontun.utils.MCUtil;
 import cz.honzasik.hontun.utils.Oversize;
+import cz.honzasik.hontun.utils.ScanTarget;
+import cz.honzasik.hontun.utils.ServerQuery;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket;
 import net.minecraft.network.protocol.game.ServerboundCommandSuggestionPacket;
 
+import java.net.InetSocketAddress;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -50,6 +51,8 @@ public class PlayerRoster {
     private static int nextId = 52000;
 
     private final Set<Integer> pending = ConcurrentHashMap.newKeySet();
+    private volatile boolean queryPending = false;
+    private volatile int fromQuery = -1;
     private final Deque<String> queue = new ArrayDeque<>();
     private final Set<String> roster = Collections.synchronizedSet(new TreeSet<>(String.CASE_INSENSITIVE_ORDER));
 
@@ -58,6 +61,7 @@ public class PlayerRoster {
     private volatile String selfName = "";
 
     private volatile boolean active = false;
+    private volatile ScanTarget target = ScanTarget.MAIN;
     private volatile long deadlineTick = 0;
     private volatile long lastActivityTick = 0;
 
@@ -79,9 +83,15 @@ public class PlayerRoster {
     public List<String> hidden() { return lastHidden; }
 
     public void run() {
-        ClientPacketListener conn = MCUtil.getPlayNetHandler();
-        if (conn == null) { ChatUtils.error("Not connected to a server."); return; }
-        if (active) { ChatUtils.warning("A player scan is already running."); return; }
+        run(ScanTarget.MAIN);
+    }
+
+    public ScanTarget target() { return target; }
+
+    public boolean run(ScanTarget t) {
+        if (t == null || !t.live()) { if (t == null || t.chat()) ChatUtils.error("Not connected to a server."); return false; }
+        if (active) { if (t.chat()) ChatUtils.warning("A player scan is already running."); return false; }
+        target = t;
 
         roster.clear();
         skipped.set(0);
@@ -90,10 +100,10 @@ public class PlayerRoster {
         tabLower.clear();
         tabNames.clear();
 
-        selfName = MCUtil.MC.player != null ? MCUtil.MC.player.getName().getString() : "";
+        String self = t.selfName();
+        selfName = self == null ? "" : self;
 
-        for (PlayerInfo pi : conn.getOnlinePlayers()) {
-            String n = pi.getProfile().name();
+        for (String n : t.players(false)) {
             if (n != null && !n.isBlank()) {
                 tabNames.add(n);
                 tabLower.add(n.toLowerCase(Locale.ROOT));
@@ -102,18 +112,45 @@ public class PlayerRoster {
 
         for (String probe : PROBES) queue.add(probe);
 
+        queryPending = false;
+        fromQuery = -1;
+        InetSocketAddress at = ServerQuery.current(t);
+        if (at != null) {
+            queryPending = true;
+            ServerQuery.fetch(at).whenComplete((r, err) -> MCUtil.MC.execute(() -> onQuery(r)));
+        }
+
         active = true;
         long now = MCUtil.MC.clientTickCount;
         deadlineTick = now + TIMEOUT_TICKS;
         lastActivityTick = now;
-        ChatUtils.info("Probing real player list via message-command suggestions ...");
+        if (t.chat()) ChatUtils.info("Probing real player list via message-command suggestions ...");
+        return true;
+    }
+
+    public void reset(ScanTarget t) {
+        if (target != t) return;
+        active = false;
+        pending.clear();
+        queue.clear();
+        roster.clear();
+        tabLower.clear();
+        tabNames.clear();
+        skipped.set(0);
+        queryPending = false;
+        fromQuery = -1;
+        selfName = "";
+        lastFound = List.of();
+        lastHidden = List.of();
+        finished = false;
+        target = ScanTarget.MAIN;
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (!active) return;
-        ClientPacketListener conn = MCUtil.getPlayNetHandler();
-        if (conn == null) { active = false; return; }
+        ScanTarget t = target;
+        if (!t.live()) { active = false; return; }
 
         long now = MCUtil.MC.clientTickCount;
 
@@ -122,23 +159,50 @@ public class PlayerRoster {
             String buf = queue.poll();
             int id = nextId++;
             pending.add(id);
-            conn.send(new ServerboundCommandSuggestionPacket(id, buf));
+            t.send(new ServerboundCommandSuggestionPacket(id, buf));
             sent++;
             lastActivityTick = now;
         }
 
         boolean drained = queue.isEmpty();
-        boolean idle = now - lastActivityTick > IDLE_TIMEOUT_TICKS;
+        boolean idle = now - lastActivityTick > IDLE_TIMEOUT_TICKS && !queryPending;
 
-        if ((drained && pending.isEmpty()) || now >= deadlineTick || (drained && idle)) {
+        if ((drained && pending.isEmpty() && !queryPending) || now >= deadlineTick || (drained && idle)) {
             active = false;
             print();
         }
     }
 
+    private void onQuery(ServerQuery.Result r) {
+        if (active && r != null && r.open()) {
+            int added = 0;
+            for (String n : r.names()) {
+                if (!NAME.matcher(n).matches() || NOT_A_PLAYER.contains(n.toLowerCase(Locale.ROOT))) continue;
+                if (roster.contains(n)) continue;
+                if (roster.size() < MAX_ROSTER) {
+                    roster.add(n);
+                    added++;
+                } else {
+                    skipped.incrementAndGet();
+                    Oversize.item(OVERSIZE, n);
+                }
+            }
+            fromQuery = added;
+        }
+        queryPending = false;
+        lastActivityTick = MCUtil.MC.clientTickCount;
+    }
+
+    public int fromQuery() { return fromQuery; }
+
     @EventHandler
     private void onPacketReceive(PacketEvent.Receive event) {
         if (!(event.packet instanceof ClientboundCommandSuggestionsPacket packet)) return;
+        suggestions(ScanTarget.MAIN, packet);
+    }
+
+    public void suggestions(ScanTarget from, ClientboundCommandSuggestionsPacket packet) {
+        if (from != target) return;
         if (!pending.remove(packet.id())) return;
 
         for (Suggestion s : packet.toSuggestions().getList()) {
@@ -178,6 +242,7 @@ public class PlayerRoster {
         lastFound = List.copyOf(found);
         lastHidden = List.copyOf(hidden);
         finished = true;
+        if (!target.chat()) return;
 
         int cut = skipped.get();
         String where = Oversize.where(OVERSIZE);

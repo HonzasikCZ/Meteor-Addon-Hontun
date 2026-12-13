@@ -4,6 +4,7 @@ import cz.honzasik.hontun.gui.render.RoundedGui;
 import cz.honzasik.hontun.gui.widget.HontunCards;
 import cz.honzasik.hontun.gui.widget.HontunRound;
 import cz.honzasik.hontun.gui.widget.HontunShapes;
+import cz.honzasik.hontun.gui.widget.HontunSliders;
 import cz.honzasik.hontun.gui.theme.style.terminal.TerminalPalette;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
 import cz.honzasik.hontun.utils.HontunFont;
@@ -25,7 +26,7 @@ final class Paint {
     static final int OVERVIEW = 0, SOFTWARE = 1, ANTICHEAT = 2, VERSION = 3, PLUGINS = 4, PLAYERS = 5, WORLD = 6,
             CONNECTION = 7, CHANNELS = 8, COOKIES = 9, COPY = 10, CLOSE = 11, INFO = 12, CHECK = 13, SHIELD = 14,
             BUILTIN = 15, CONFIG = 16, FILE = 17, PLUS = 18, MINUS = 19, DOT = 20, TILDE = 21, SEARCH = 22,
-            REFRESH = 23, WARN = 24, EXPAND = 25, SAVE = 26, FOLDER = 27;
+            REFRESH = 23, WARN = 24, EXPAND = 25, SAVE = 26, FOLDER = 27, CUBE = 28;
 
     private static final String[][] ICONS = {
         {"###.###", "#+#.#+#", "###.###", ".......", "###.###", "#+#.#+#", "###.###"},
@@ -55,13 +56,14 @@ final class Paint {
         {"...#...", "..###..", "..#.#..", ".##.##.", ".#####.", "###.###", "#######"},
         {"....###", ".....##", "....#.#", ".......", "#.#....", "##.....", "###...."},
         {"...#...", "...#...", ".#.#.#.", "..###..", "...#...", "#.....#", "#######"},
-        {".......", "###....", "#######", "#+++++#", "#+++++#", "#######", "......."}
+        {".......", "###....", "#######", "#+++++#", "#+++++#", "#######", "......."},
+        {"..###..", "##+++##", "#.###.#", "#++#++#", "#++#++#", "##+#+##", "..###.."}
     };
 
     private static final String[] TE_ICONS = {
         null, null, null, null, null, null, null, null, null, null,
         ":w", "x", "?", "✓", "#", "◆", "◇", null, "+", "-",
-        "·", "~", "$", null, "!", null, null, null
+        "·", "~", "$", null, "!", null, null, null, "▣"
     };
 
     private static final Identifier SMOG_ICONS = Identifier.fromNamespaceAndPath("hontun", "textures/gui/server/smog_icons.png");
@@ -212,7 +214,7 @@ final class Paint {
     }
 
     static void icon(GuiGraphicsExtractor g, int id, int x, int y, int color, int size) {
-        if (id < 0 || id > FOLDER) return;
+        if (id < 0 || id > CUBE) return;
         if (term()) {
             String gl = TE_ICONS[id];
             if (gl != null) text(g, c(gl), x, y, color);
@@ -234,7 +236,7 @@ final class Paint {
     }
 
     static int iconW(int id) {
-        if (id < 0 || id > FOLDER) return 0;
+        if (id < 0 || id > CUBE) return 0;
         if (term()) return TE_ICONS[id] != null ? w(c(TE_ICONS[id])) : 0;
         if (vanilla() && (id == SEARCH || id == EXPAND)) return 0;
         return 8;
@@ -655,7 +657,7 @@ final class Paint {
     }
 
     private static int pillIconW(int icon) {
-        if (icon < 0 || icon > FOLDER || term()) return 0;
+        if (icon < 0 || icon > CUBE || term()) return 0;
         if (HontunTheme.smog()) return 9;
         int iw = iconW(icon);
         return iw > 0 ? iw + 3 : 0;
@@ -1105,6 +1107,289 @@ final class Paint {
             ic = sub();
         }
         tabContent(g, s, cx, ty, ic, col, cc);
+    }
+
+    private static final Identifier BTN = Identifier.withDefaultNamespace("widget/button");
+    private static final Identifier BTN_HI = Identifier.withDefaultNamespace("widget/button_highlighted");
+    private static final Identifier BTN_OFF = Identifier.withDefaultNamespace("widget/button_disabled");
+    private static final Identifier SLIDER = Identifier.withDefaultNamespace("widget/slider");
+    private static final Identifier SLIDER_HI = Identifier.withDefaultNamespace("widget/slider_highlighted");
+    private static final Identifier KNOB = Identifier.withDefaultNamespace("widget/slider_handle");
+    private static final Identifier KNOB_HI = Identifier.withDefaultNamespace("widget/slider_handle_highlighted");
+    private static final String[] TICK = {"......#", ".....##", "#...##.", "##.##..", ".###..."};
+    private static final String[] RING = {"..###..", ".#...#.", "#.....#", "#.....#", "#.....#", ".#...#.", "..###.."};
+    private static final String[] DIAMOND_O = {"..##..", ".#..#.", "#....#", "#....#", ".#..#.", "..##.."};
+
+    private static int onAccent(int rgb) {
+        int r = (rgb >> 16) & 0xFF, gg = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        return r * 299 + gg * 587 + b * 114 > 150_000 ? HontunTheme.argb(0xFF, HontunTheme.crust()) : 0xFFFFFFFF;
+    }
+
+    static int checkW() {
+        if (term()) return w(c("[x]"));
+        return ServerPages.t6(22, 12, 12, 12, 17, 0);
+    }
+
+    static int checkH() {
+        if (term()) return 10;
+        return ServerPages.t6(12, 12, 12, 12, 17, 10);
+    }
+
+    static void check(GuiGraphicsExtractor g, Doc.Span s, int x, int y, boolean hover, boolean press) {
+        boolean on = s.sel, off = s.off;
+        if (term()) {
+            int w = checkW();
+            if (!off && (press || hover)) g.fill(x - 2, y - 1, x + w + 2, y + 10, press ? TerminalWidgets.sel() : TerminalWidgets.hl());
+            int br = off ? TerminalWidgets.faint() : TerminalWidgets.dim();
+            Component open = c("[");
+            text(g, open, x, y + 1, br);
+            if (on) text(g, c("x"), x + w(open), y + 1, off ? TerminalWidgets.faint() : TerminalWidgets.acc());
+            text(g, c("]"), x + w(c("[x")), y + 1, br);
+            return;
+        }
+        if (vanilla()) {
+            Identifier spr = on ? hover ? BOX_SEL_HI : BOX_SEL : hover ? BOX_HI : BOX;
+            g.blitSprite(RenderPipelines.GUI_TEXTURED, spr, x, y, 17, 17, off ? 0x80FFFFFF : 0xFFFFFFFF);
+            return;
+        }
+        if (HontunTheme.smog()) {
+            int w = 22, h = 12;
+            int track = off ? 0x0EFFFFFF : on ? HontunTheme.argb(0xFF, hover ? HontunTheme.accentHi() : HontunTheme.accent())
+                    : hover ? 0x2EFFFFFF : 0x1CFFFFFF;
+            HontunRound.fill(g, x, y, w, h, 6, track);
+            if (!on) ring(g, x, y, w, h, 6, off ? 0x0AFFFFFF : 0x14FFFFFF);
+            int kw = 8 + (press && !off ? 2 : 0);
+            int kx = on ? x + w - 2 - kw : x + 2;
+            int knob = off ? HontunTheme.argb(0x80, HontunTheme.overlay1()) : on ? HontunTheme.argb(0xFF, HontunTheme.base())
+                    : HontunTheme.argb(0xFF, hover ? HontunTheme.textLight() : HontunTheme.subtext1());
+            HontunRound.fill(g, kx, y + 2, kw, 8, 4, knob);
+            return;
+        }
+        int sz = 12;
+        if (HontunTheme.modern2()) {
+            if (hover && !press && !off) HontunShapes.glow(g, x, y, sz, sz, 3, HontunTheme.accent(), 1, 0x30);
+            if (on) {
+                int fill = off ? HontunTheme.overlay0() : press ? HontunTheme.accentLo() : hover ? HontunTheme.accentHi() : HontunTheme.accent();
+                HontunShapes.fillClipped(g, x, y, sz, sz, 3, 3, HontunTheme.argb(off ? 0x90 : 0xFF, fill));
+                HontunShapes.outlineClipped(g, x, y, sz, sz, 3, 3, HontunTheme.argb(off ? 0x60 : 0xFF, HontunTheme.accentHi()));
+                pix(g, TICK, x + 3, y + 4, off ? HontunTheme.argb(0xFF, HontunTheme.textDim()) : onAccent(fill));
+            } else {
+                HontunShapes.fillClipped(g, x, y, sz, sz, 3, 3, HontunTheme.argb(off ? 0x60 : 0xF0, press ? HontunTheme.surface2() : HontunTheme.crust()));
+                HontunShapes.outlineClipped(g, x, y, sz, sz, 3, 3, off ? HontunTheme.argb(0x50, HontunTheme.overlay0())
+                        : hover ? HontunTheme.argb(0xFF, HontunTheme.accentLo()) : HontunTheme.argb(0x90, HontunTheme.overlay0()));
+            }
+            return;
+        }
+        if (HontunTheme.modern1()) {
+            if (on) {
+                int top = off ? HontunTheme.overlay0() : press ? HontunTheme.accentLo() : hover ? HontunTheme.accentHi() : HontunTheme.accent();
+                int bot = off ? HontunTheme.overlay0() : press ? HontunTheme.accentLo() : hover ? HontunTheme.accent()
+                        : mix(0xFF000000 | HontunTheme.accent(), 0xFF000000 | HontunTheme.accentLo(), 0.35f);
+                int a = off ? 0x90 : 0xFF;
+                g.fillGradient(x + 1, y, x + sz - 1, y + sz, HontunTheme.argb(a, top), HontunTheme.argb(a, bot));
+                g.fillGradient(x, y + 1, x + 1, y + sz - 1, HontunTheme.argb(a, top), HontunTheme.argb(a, bot));
+                g.fillGradient(x + sz - 1, y + 1, x + sz, y + sz - 1, HontunTheme.argb(a, top), HontunTheme.argb(a, bot));
+                pix(g, TICK, x + 3, y + 4, off ? HontunTheme.argb(0xFF, HontunTheme.textDim()) : onAccent(top));
+            } else {
+                int fill = off ? HontunTheme.surface0() : press ? HontunTheme.surface2() : hover ? HontunTheme.surface1() : HontunTheme.surface0();
+                notched(g, x, y, sz, sz, HontunTheme.argb(off ? 0x80 : 0xFF, fill), off ? HontunTheme.argb(0x40, HontunTheme.overlay0())
+                        : hover ? HontunTheme.argb(0xFF, HontunTheme.accentHi()) : HontunTheme.argb(0xB0, HontunTheme.overlay1()));
+            }
+            return;
+        }
+        if (on) {
+            int fill = off ? HontunTheme.overlay0() : hover ? HontunTheme.lighten(HontunTheme.accent(), 1.12f) : HontunTheme.accent();
+            g.fill(x, y, x + sz, y + sz, HontunTheme.argb(0xFF, fill));
+            int lt = HontunTheme.argb(0xFF, off ? HontunTheme.overlay1() : HontunTheme.accentHi());
+            int dk = HontunTheme.argb(0xFF, HontunTheme.darken(off ? HontunTheme.overlay0() : HontunTheme.accent(), 0.55f));
+            if (press) HontunCards.bevel(g, x, y, sz, sz, dk, lt);
+            else HontunCards.bevel(g, x, y, sz, sz, lt, dk);
+            int dy = press ? 1 : 0;
+            if (!off) pix(g, TICK, x + 3, y + 4 + dy, 0x60000000);
+            pix(g, TICK, x + 2, y + 3 + dy, off ? HontunTheme.argb(0xFF, HontunTheme.textDim()) : 0xFFFFFFFF);
+        } else {
+            g.fill(x, y, x + sz, y + sz, HontunTheme.argb(0xFF, off ? HontunTheme.surface0() : HontunTheme.crust()));
+            g.fill(x + 1, y + 1, x + sz - 1, y + 2, 0xFF050506);
+            g.fill(x + 1, y + 2, x + 2, y + sz - 1, 0xFF050506);
+            frame(g, x, y, sz, sz, off ? HontunTheme.argb(0xFF, HontunTheme.overlay0())
+                    : hover || press ? HontunTheme.argb(0xFF, HontunTheme.accentHi()) : HontunTheme.argb(0xFF, HontunTheme.overlay1()));
+        }
+    }
+
+    private static int choicePad() { return ServerPages.t6(8, 8, 8, 7, 8, 0); }
+
+    private static int choiceGap() { return ServerPages.t6(0, 2, 4, 2, 2, 6); }
+
+    private static int choiceInset() { return ServerPages.t6(2, 2, 0, 0, 0, 0); }
+
+    static int choiceH() { return ServerPages.t6(16, 16, 16, 16, 20, 13); }
+
+    static int choiceSegW(Component label) {
+        if (term()) return w(c("[" + label.getString() + "]"));
+        return w(label) + 2 * choicePad();
+    }
+
+    static int choiceW(Doc.Span s) {
+        if (s.opts == null || s.opts.length == 0) return 0;
+        int x = 0;
+        for (int i = 0; i < s.opts.length; i++) {
+            x += choiceSegW(s.opts[i]);
+            if (i < s.opts.length - 1) x += choiceGap();
+        }
+        return x + 2 * choiceInset();
+    }
+
+    static int choiceAt(Doc.Span s, int mx) {
+        if (s.opts == null) return -1;
+        int x = s.ax + choiceInset();
+        for (int i = 0; i < s.opts.length; i++) {
+            int sw = choiceSegW(s.opts[i]);
+            int gap = i < s.opts.length - 1 ? choiceGap() : 0;
+            if (mx >= x - gap / 2 && mx < x + sw + (gap + 1) / 2) return i;
+            x += sw + gap;
+        }
+        return -1;
+    }
+
+    static void choice(GuiGraphicsExtractor g, Doc.Span s, int x, int y, int mx, boolean press) {
+        if (s.opts == null) return;
+        int h = choiceH(), tw = choiceW(s), in = choiceInset(), hot = s.off || mx < 0 ? -1 : choiceAt(s, mx);
+        if (HontunTheme.smog()) {
+            HontunRound.fill(g, x, y, tw, h, 8, s.off ? 0x900A0A0C : 0xE00A0A0C);
+        } else if (HontunTheme.modern2()) {
+            HontunShapes.fillClipped(g, x, y, tw, h, 4, 4, HontunTheme.argb(s.off ? 0x80 : 0xF0, HontunTheme.crust()));
+            HontunShapes.outlineClipped(g, x, y, tw, h, 4, 4, HontunTheme.argb(s.off ? 0x40 : 0x70, HontunTheme.overlay0()));
+        }
+        int sx = x + in;
+        for (int i = 0; i < s.opts.length; i++) {
+            Component label = s.opts[i];
+            int sw = choiceSegW(label);
+            boolean sel = i == s.level, hov = i == hot, down = hov && press, mute = sel && s.off;
+            int col;
+            if (term()) {
+                if (sel) g.fill(sx, y, sx + sw, y + h, s.off ? TerminalWidgets.dim() : TerminalWidgets.fill());
+                else if (down) g.fill(sx, y, sx + sw, y + h, TerminalWidgets.sel());
+                else if (hov) g.fill(sx, y, sx + sw, y + h, TerminalWidgets.hl());
+                int br = sel ? TerminalWidgets.ink() : s.off ? TerminalWidgets.faint() : TerminalWidgets.dim();
+                col = sel ? TerminalWidgets.ink() : s.off ? TerminalWidgets.faint() : hov ? TerminalWidgets.acc() : TerminalWidgets.fg();
+                Component open = c("[");
+                text(g, open, sx, y + 2, br);
+                text(g, label, sx + w(open), y + 2, col);
+                text(g, c("]"), sx + w(c("[" + label.getString())), y + 2, br);
+                sx += sw + choiceGap();
+                continue;
+            }
+            int ty;
+            if (HontunTheme.smog()) {
+                if (mute) HontunRound.fill(g, sx, y + 2, sw, h - 4, 6, 0x0EFFFFFF);
+                else if (sel) HontunRound.card(g, sx, y + 2, sw, h - 4, 6, hov ? 0x22FFFFFF : 0x16FFFFFF, 0x14FFFFFF);
+                else if (hov) HontunRound.fill(g, sx, y + 2, sw, h - 4, 6, down ? 0x16FFFFFF : 0x0CFFFFFF);
+                col = s.off ? dim() : sel || hov ? text() : sub();
+                ty = y + 4;
+            } else if (HontunTheme.modern2()) {
+                if (sel) m2Button(g, sx, y + 2, sw, h - 4, !mute);
+                else if (down) m2Button(g, sx, y + 2, sw, h - 4, false);
+                else if (hov) HontunShapes.row(g, sx, y + 2, sw, h - 4, false, true);
+                col = s.off ? dim() : sel ? acc() : hov ? text() : sub();
+                ty = y + 4;
+            } else if (HontunTheme.modern1()) {
+                m1Button(g, sx, y, sw, h, (sel && !mute) || down);
+                if (hov && !sel && !down) g.fill(sx + 1, y + 1, sx + sw - 1, y + h - 2, 0x10FFFFFF);
+                col = s.off ? dim() : sel ? acc() : hov ? text() : sub();
+                ty = y + 4;
+            } else if (HontunTheme.hvanilla()) {
+                g.fill(sx, y, sx + sw, y + h, mute ? 0x99303238 : s.off ? 0x6026272D : sel ? 0xCC2E63B8 : down ? 0xCC1F4F99 : hov ? 0xCC33353D : 0x9926272D);
+                frame(g, sx, y, sw, h, mute ? 0xFF5A5C66 : s.off ? 0x60444650 : sel ? acc() : hov ? 0xFF5AC8FF : 0xAA3E8CFF);
+                col = s.off ? dim() : sel || hov ? text() : sub();
+                ty = y + 4;
+            } else {
+                if (sel) {
+                    g.fill(sx, y, sx + sw, y + h, 0xFF000000);
+                    HontunCards.border(g, sx, y, sw, h, s.off ? 0xFF808080 : 0xFFFFFFFF);
+                } else {
+                    g.blitSprite(RenderPipelines.GUI_TEXTURED, s.off ? BTN_OFF : hov ? BTN_HI : BTN, sx, y, sw, h);
+                }
+                col = s.off ? 0xFFA0A0A0 : 0xFFFFFFFF;
+                ty = y + (h - 8) / 2;
+            }
+            text(g, label, sx + (sw - w(label)) / 2, ty, col);
+            sx += sw + choiceGap();
+        }
+    }
+
+    static int sliderH() { return ServerPages.t6(16, 16, 16, 20, 20, 16); }
+
+    static void slider(GuiGraphicsExtractor g, Doc.Span s, int x, int y, boolean hot, boolean press) {
+        int w = s.sw, h = sliderH();
+        if (w <= 8) return;
+        boolean active = !s.off;
+        int kx = x + (int) Math.round(s.frac * (w - 8));
+        int col;
+        if (vanilla()) {
+            g.blitSprite(RenderPipelines.GUI_TEXTURED, hot ? SLIDER_HI : SLIDER, x, y, w, h, active ? 0xFFFFFFFF : 0x80FFFFFF);
+            g.blitSprite(RenderPipelines.GUI_TEXTURED, hot ? KNOB_HI : KNOB, kx, y, 8, h, active ? 0xFFFFFFFF : 0x80FFFFFF);
+            col = active ? 0xFFFFFFFF : 0xFFA0A0A0;
+        } else {
+            HontunSliders.track(g, x, y, w, h, kx + 4, active, hot, press, 0xFF);
+            HontunSliders.knob(g, kx, y, 8, h, active, hot, 0xFF);
+            col = term() ? !active ? TerminalWidgets.faint() : hot ? TerminalWidgets.acc() : TerminalWidgets.fg() : active ? text() : dim();
+        }
+        Component label = s.text;
+        int ty = term() ? y + (h - 8) / 2 - 1 : y + (h - 8) / 2;
+        text(g, label, x + (w - w(label)) / 2, ty, col);
+    }
+
+    static int radioW() {
+        if (term()) return w(c("(*)"));
+        return ServerPages.t6(7, 8, 8, 6, 7, 0);
+    }
+
+    static int radioH() {
+        if (term()) return 9;
+        return ServerPages.t6(7, 8, 8, 6, 7, 9);
+    }
+
+    static void radio(GuiGraphicsExtractor g, Doc.Span s, int x, int y, boolean hover) {
+        boolean on = s.sel;
+        if (term()) {
+            int br = TerminalWidgets.dim();
+            Component open = c("(");
+            text(g, open, x, y, br);
+            if (on) text(g, c("*"), x + w(open), y, TerminalWidgets.acc());
+            text(g, c(")"), x + w(c("(*")), y, br);
+            return;
+        }
+        if (HontunTheme.smog()) {
+            float cx = x + 3.5f, cy = y + 3.5f;
+            HontunRound.ring(g, cx, cy, 3.3f, 1f, on ? HontunTheme.argb(0xFF, HontunTheme.accent()) : hover ? 0x70FFFFFF : 0x40FFFFFF);
+            if (on) HontunRound.dot(g, cx, cy, 1.6f, HontunTheme.argb(0xFF, HontunTheme.textLight()));
+            return;
+        }
+        if (HontunTheme.modern2()) {
+            HontunShapes.fillClipped(g, x, y, 8, 8, 2, 2, HontunTheme.argb(0xF0, HontunTheme.crust()));
+            HontunShapes.outlineClipped(g, x, y, 8, 8, 2, 2, on ? HontunTheme.argb(0xFF, HontunTheme.accent())
+                    : hover ? HontunTheme.argb(0xFF, HontunTheme.accentLo()) : HontunTheme.argb(0x90, HontunTheme.overlay0()));
+            if (on) g.fill(x + 2, y + 2, x + 6, y + 6, acc());
+            return;
+        }
+        if (HontunTheme.modern1()) {
+            notched(g, x, y, 8, 8, HontunTheme.argb(0xFF, HontunTheme.surface0()), on ? HontunTheme.argb(0xFF, HontunTheme.accent())
+                    : hover ? HontunTheme.argb(0xFF, HontunTheme.accentHi()) : HontunTheme.argb(0xB0, HontunTheme.overlay1()));
+            if (on) g.fill(x + 2, y + 2, x + 6, y + 6, acc());
+            return;
+        }
+        if (HontunTheme.hvanilla()) {
+            pix(g, on ? DIAMOND : DIAMOND_O, x + 1, y + 1, 0x60000000);
+            pix(g, on ? DIAMOND : DIAMOND_O, x, y, on ? acc() : hover ? 0xFFC2C5CC : 0xFF7A7D86);
+            return;
+        }
+        int col = on ? 0xFFFFFFFF : hover ? 0xFFE0E0E0 : 0xFFA0A0A0;
+        pix(g, RING, x + 1, y + 1, 0xFF3F3F3F);
+        pix(g, RING, x, y, col);
+        if (on) {
+            g.fill(x + 3, y + 3, x + 6, y + 6, 0xFF3F3F3F);
+            g.fill(x + 2, y + 2, x + 5, y + 5, 0xFFFFFFFF);
+        }
     }
 
     static void swatch(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {

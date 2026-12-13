@@ -5,21 +5,35 @@ import java.util.List;
 import java.util.Locale;
 
 public enum Target {
-    TAB("TAB", true, true, false),
-    DECENT_HOLOGRAMS("DecentHolograms", false, false, true),
-    FANCY_HOLOGRAMS("FancyHolograms", false, false, true),
-    CMI("CMI", true, false, true);
+    TAB("TAB", true, true, false, false, false, false),
+    DECENT_HOLOGRAMS("DecentHolograms", false, false, true, false, false, false),
+    FANCY_HOLOGRAMS("FancyHolograms", false, false, true, false, false, false),
+    CMI("CMI", true, false, true, false, false, false),
+    DELUXE_MENUS("DeluxeMenus", false, false, false, true, false, false),
+    ZMENU("zMenu", false, false, false, true, false, false),
+    SERVER_PROPERTIES("server.properties", false, false, false, false, true, false),
+    MINIMOTD("MiniMOTD", false, false, false, false, true, false),
+    VELOCITY("Velocity", false, false, false, false, true, false),
+    CUSTOM("Custom", false, false, false, false, true, false),
+    FANCY_NPCS("FancyNpcs", false, false, false, false, false, true),
+    CITIZENS("Citizens", false, false, false, false, false, true);
 
     public final String label;
     public final boolean tab;
     public final boolean scoreboard;
     public final boolean holograms;
+    public final boolean menus;
+    public final boolean motd;
+    public final boolean npcs;
 
-    Target(String label, boolean tab, boolean scoreboard, boolean holograms) {
+    Target(String label, boolean tab, boolean scoreboard, boolean holograms, boolean menus, boolean motd, boolean npcs) {
         this.label = label;
         this.tab = tab;
         this.scoreboard = scoreboard;
         this.holograms = holograms;
+        this.menus = menus;
+        this.motd = motd;
+        this.npcs = npcs;
     }
 
     public static Target parse(String s) {
@@ -30,6 +44,10 @@ public enum Target {
             case "decentholograms", "decent", "dh" -> DECENT_HOLOGRAMS;
             case "fancyholograms", "fancy", "fh" -> FANCY_HOLOGRAMS;
             case "cmi" -> CMI;
+            case "deluxemenus", "deluxe", "dm" -> DELUXE_MENUS;
+            case "zmenu", "zm" -> ZMENU;
+            case "fancynpcs", "fancynpc", "fnpc", "fn" -> FANCY_NPCS;
+            case "citizens", "citizen", "cit" -> CITIZENS;
             default -> null;
         };
     }
@@ -51,8 +69,11 @@ public enum Target {
             case TAB -> tab;
             case SCOREBOARD -> scoreboard;
             case HOLOGRAMS -> holograms;
+            case MENU -> menus;
+            case MOTD -> motd;
+            case NPCS -> npcs;
         };
     }
 
-    public enum Kind { TAB, SCOREBOARD, HOLOGRAMS }
+    public enum Kind { TAB, SCOREBOARD, HOLOGRAMS, MENU, MOTD, NPCS }
 }

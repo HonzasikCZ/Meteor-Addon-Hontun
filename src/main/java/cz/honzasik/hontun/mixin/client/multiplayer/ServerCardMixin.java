@@ -1,5 +1,7 @@
 package cz.honzasik.hontun.mixin.client.multiplayer;
 
+import cz.honzasik.hontun.gui.screen.server.ServerSearch;
+import cz.honzasik.hontun.gui.screen.server.ServerSearchList;
 import cz.honzasik.hontun.utils.HontunFlags;
 import cz.honzasik.hontun.utils.HontunGeo;
 import cz.honzasik.hontun.utils.HontunServerCard;
@@ -39,6 +41,7 @@ public abstract class ServerCardMixin {
     @Inject(method = "extractContent", at = @At("HEAD"))
     private void hontun$cardBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, boolean hovered,
                                        float pt, CallbackInfo ci) {
+        if (ServerSearch.offscreen()) return;
         if (!HontunTheme.modern2() && !HontunTheme.smog() && !HontunTheme.terminal()) return;
 
         if (hontun$clipped) {
@@ -54,6 +57,7 @@ public abstract class ServerCardMixin {
     @Inject(method = "extractContent", at = @At("TAIL"))
     private void hontun$cardForeground(GuiGraphicsExtractor g, int mouseX, int mouseY, boolean hovered,
                                        float pt, CallbackInfo ci) {
+        if (ServerSearch.offscreen()) return;
         ServerSelectionList.OnlineServerEntry self = (ServerSelectionList.OnlineServerEntry) (Object) this;
         boolean selected = hontun$selected(self);
 
@@ -121,6 +125,10 @@ public abstract class ServerCardMixin {
     @Unique
     private int hontun$index() {
         try {
+            if (ServerSearch.active(screen)) {
+                ServerSelectionList list = ((JoinMultiplayerScreenAccessor) (Object) screen).hontun$serverList();
+                return list == null ? -1 : list.children().indexOf((ServerSelectionList.Entry) (Object) this);
+            }
             ServerList sl = screen.getServers();
             for (int i = 0; i < sl.size(); i++) if (sl.get(i) == serverData) return i;
         } catch (Throwable ignored) {
@@ -131,6 +139,10 @@ public abstract class ServerCardMixin {
     @Unique
     private int hontun$serverCount() {
         try {
+            if (ServerSearch.active(screen)
+                    && ((JoinMultiplayerScreenAccessor) (Object) screen).hontun$serverList() instanceof ServerSearchList results) {
+                return results.hontun$visibleOnline();
+            }
             return screen.getServers().size();
         } catch (Throwable ignored) {
             return 0;

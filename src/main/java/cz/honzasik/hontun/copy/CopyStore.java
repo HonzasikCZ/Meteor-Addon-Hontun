@@ -4,7 +4,9 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.copy.capture.Hologram;
+import cz.honzasik.hontun.copy.capture.MenuSnapshot;
 import cz.honzasik.hontun.copy.capture.Motion;
+import cz.honzasik.hontun.copy.capture.Npc;
 import cz.honzasik.hontun.copy.capture.SidebarCapture;
 import cz.honzasik.hontun.copy.capture.TabCapture;
 import meteordevelopment.meteorclient.utils.Utils;
@@ -34,10 +36,22 @@ public final class CopyStore {
         public Motion.Tab tabMotion;
         public Motion.Sidebar sidebarMotion;
         public Map<String, List<Hologram>> holograms = new LinkedHashMap<>();
+        public List<MenuSnapshot> menus = new ArrayList<>();
+        public Map<String, List<Npc>> npcs = new LinkedHashMap<>();
 
         public List<Hologram> holograms(Target target) {
             if (holograms == null) holograms = new LinkedHashMap<>();
             return holograms.computeIfAbsent(target.name(), k -> new ArrayList<>());
+        }
+
+        public List<MenuSnapshot> menus() {
+            if (menus == null) menus = new ArrayList<>();
+            return menus;
+        }
+
+        public List<Npc> npcs(Target target) {
+            if (npcs == null) npcs = new LinkedHashMap<>();
+            return npcs.computeIfAbsent(target.name(), k -> new ArrayList<>());
         }
     }
 

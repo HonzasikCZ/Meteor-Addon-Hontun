@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 
 public class HontunTextBox extends EditBox {
-    public enum Kind { PLAIN, SEARCH }
+    public enum Kind { PLAIN, SEARCH, FIELD }
 
     private static final Identifier VANILLA = Identifier.withDefaultNamespace("widget/text_field");
     private static final Identifier VANILLA_FOCUSED = Identifier.withDefaultNamespace("widget/text_field_highlighted");
@@ -33,6 +33,7 @@ public class HontunTextBox extends EditBox {
     private Runnable onClear;
     private IntPredicate filter;
     private boolean masked;
+    private int glyph = -1;
     private String hintText = "";
     private int hintVersion = -1;
     private int lastMouseX = Integer.MIN_VALUE, lastMouseY = Integer.MIN_VALUE;
@@ -63,6 +64,7 @@ public class HontunTextBox extends EditBox {
 
     private static int leftPad(Kind kind) {
         if (kind == Kind.SEARCH) return 18;
+        if (kind == Kind.FIELD) return HontunTheme.modern() ? 6 : 4;
         return HontunTheme.modern() ? 16 : 4;
     }
 
@@ -72,6 +74,17 @@ public class HontunTextBox extends EditBox {
 
     public static HontunTextBox search(Font f, int x, int y, int w, int h, String narration) {
         return new HontunTextBox(f, x, y, w, h, Kind.SEARCH, Component.literal(narration));
+    }
+
+    public static HontunTextBox field(Font f, int x, int y, int w, int h, String narration) {
+        return new HontunTextBox(f, x, y, w, h, Kind.FIELD, Component.literal(narration));
+    }
+
+    public HontunTextBox glyph(int g) { glyph = g; return this; }
+
+    private int glyphId() {
+        if (kind == Kind.SEARCH) return HontunIcons.SEARCH;
+        return glyph >= 0 ? glyph : HontunIcons.PERSON;
     }
 
     public HontunTextBox maxLength(int n) { setMaxLength(n); return this; }
@@ -305,9 +318,10 @@ public class HontunTextBox extends EditBox {
                 HontunTheme.argb(focused ? 0xFF : 0x50, HontunTheme.accentLo()),
                 HontunTheme.argb(focused ? 0xFF : 0x50, HontunTheme.accentHi()));
 
-        HontunIcons.draw(g, kind == Kind.SEARCH ? HontunIcons.SEARCH : HontunIcons.PERSON,
-                bx + 5, by + boxH / 2 - 4,
-                HontunTheme.argb(0xFF, focused ? HontunTheme.accentHi() : HontunTheme.textDim()));
+        if (kind != Kind.FIELD) {
+            HontunIcons.draw(g, glyphId(), bx + 5, by + boxH / 2 - 4,
+                    HontunTheme.argb(0xFF, focused ? HontunTheme.accentHi() : HontunTheme.textDim()));
+        }
     }
 
     private void drawModern2(GuiGraphicsExtractor g, int mouseX, int mouseY) {
@@ -323,9 +337,10 @@ public class HontunTextBox extends EditBox {
                 focused ? HontunTheme.argb(0xFF, HontunTheme.accent())
                         : HontunTheme.argb(hovered ? 0xA0 : 0x70, HontunTheme.overlay0()));
 
-        int glyph = kind == Kind.SEARCH ? HontunIcons.SEARCH : HontunIcons.PERSON;
-        HontunIcons.draw(g, glyph, bx + 6, by + boxH / 2 - 4,
-                HontunTheme.argb(0xFF, focused ? HontunTheme.accentHi() : HontunTheme.textDim()));
+        if (kind != Kind.FIELD) {
+            HontunIcons.draw(g, glyphId(), bx + 6, by + boxH / 2 - 4,
+                    HontunTheme.argb(0xFF, focused ? HontunTheme.accentHi() : HontunTheme.textDim()));
+        }
     }
 
     public static boolean themedBox(GuiGraphicsExtractor g, int x, int y, int w, int h,

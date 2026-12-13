@@ -2,7 +2,6 @@ package cz.honzasik.hontun.utils;
 
 import cz.honzasik.hontun.serverlog.LogModel;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 
 import java.io.ByteArrayOutputStream;
@@ -191,7 +190,7 @@ public final class Oversize {
     }
 
     private static String fileName() {
-        ServerData d = Minecraft.getInstance().getCurrentServer();
+        ServerData d = ScanTarget.currentServer();
         String address = d == null || d.ip == null || d.ip.isBlank() ? "direct" : d.ip;
         return LogModel.fileName(address) + SUFFIX;
     }

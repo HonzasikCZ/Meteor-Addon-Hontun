@@ -264,20 +264,24 @@ public class ChannelFetcher extends Module {
         return sb.toString();
     }
 
+    public static void forget() {
+        REGISTERED.clear();
+        SEEN.clear();
+        PENDING.clear();
+        PENDING_COUNT.set(0);
+        UNPRINTED.set(0);
+        LOGGED.set(0);
+        int undumped = UNDUMPED.getAndSet(0);
+        if (undumped > 0) Hontun.LOG.info("[Channel Fetcher] {} payloads were not dumped after the client log budget was used up", undumped);
+        cz.honzasik.hontun.utils.VersionKeeper.clear();
+        cz.honzasik.hontun.utils.WorldInfo.clear();
+        cz.honzasik.hontun.utils.ResourcePackInfo.left();
+    }
+
     public static final class Cleaner {
         @EventHandler
         private void onGameLeft(GameLeftEvent event) {
-            REGISTERED.clear();
-            SEEN.clear();
-            PENDING.clear();
-            PENDING_COUNT.set(0);
-            UNPRINTED.set(0);
-            LOGGED.set(0);
-            int undumped = UNDUMPED.getAndSet(0);
-            if (undumped > 0) Hontun.LOG.info("[Channel Fetcher] {} payloads were not dumped after the client log budget was used up", undumped);
-            cz.honzasik.hontun.utils.VersionKeeper.clear();
-            cz.honzasik.hontun.utils.WorldInfo.clear();
-            cz.honzasik.hontun.utils.ResourcePackInfo.left();
+            forget();
         }
     }
 }

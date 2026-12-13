@@ -1,6 +1,9 @@
 package cz.honzasik.hontun;
 
+import cz.honzasik.hontun.bot.AuthAutomator;
+import cz.honzasik.hontun.commands.BotSettingsCommand;
 import cz.honzasik.hontun.commands.CenterCommand;
+import cz.honzasik.hontun.commands.ChannelSenderCommand;
 import cz.honzasik.hontun.commands.CmdProbe;
 import cz.honzasik.hontun.commands.CopyCommand;
 import cz.honzasik.hontun.commands.InspectCommand;
@@ -8,6 +11,7 @@ import cz.honzasik.hontun.commands.ForEach;
 import cz.honzasik.hontun.commands.PlayerRoster;
 import cz.honzasik.hontun.commands.PluginScanner;
 import cz.honzasik.hontun.commands.Reconnect;
+import cz.honzasik.hontun.commands.SlotIdCommand;
 import cz.honzasik.hontun.commands.SoftwareProbe;
 import cz.honzasik.hontun.commands.ToggleTab;
 import cz.honzasik.hontun.modules.AnticheatDetect;
@@ -56,6 +60,7 @@ public class Hontun extends MeteorAddon {
         MeteorClient.EVENT_BUS.subscribe(PlayerRoster.INSTANCE);
         MeteorClient.EVENT_BUS.subscribe(SoftwareProbe.INSTANCE);
         SnapshotCollector.init();
+        AuthAutomator.install();
 
         THEME = new HontunGuiTheme();
         GuiThemes.add(THEME);
@@ -90,6 +95,9 @@ public class Hontun extends MeteorAddon {
         Commands.add(new ToggleTab());
         Commands.add(new CopyCommand());
         Commands.add(new InspectCommand());
+        Commands.add(new BotSettingsCommand());
+        Commands.add(new SlotIdCommand());
+        Commands.add(new ChannelSenderCommand());
     }
 
     private void addModules() {

@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.gui.screen.server;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import cz.honzasik.hontun.bot.ScoutTask;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
 import cz.honzasik.hontun.mixin.client.multiplayer.JoinMultiplayerScreenAccessor;
 import cz.honzasik.hontun.mixin.client.multiplayer.OnlineServerEntryAccessor;
@@ -29,6 +30,7 @@ import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,6 +54,8 @@ public final class ServerListPanel extends AbstractWidget {
     LogModel.View log = LogModel.View.empty("");
     AddressInfo.View addr;
     int selServer;
+    int subPage;
+    int shotIndex;
     boolean changesOnly;
     boolean wide;
     int viewH;
@@ -63,10 +67,13 @@ public final class ServerListPanel extends AbstractWidget {
     private int ix, iw, headY, tabsY, bodyY, bodyB;
     private int addrX, addrR, addrY;
     private double scroll;
+    private boolean dragScroll;
+    private int dragOffY;
     private long builtAt, shownAt;
     private int flashX, flashY;
     private boolean flashing;
     private boolean shown, pointer, failed;
+    private int scoutSeen = -1;
     private int scissors, poses;
 
     public ServerListPanel(JoinMultiplayerScreen screen) {
@@ -131,6 +138,8 @@ public final class ServerListPanel extends AbstractWidget {
         if (data == null || !Objects.equals(data.ip, s.ip) || !Objects.equals(data.name, s.name)) {
             scroll = 0;
             selServer = 0;
+            subPage = 0;
+            shotIndex = 0;
             changesOnly = false;
         }
         data = s;
@@ -139,10 +148,12 @@ public final class ServerListPanel extends AbstractWidget {
         FaviconTexture fav = ((OnlineServerEntryAccessor) (Object) entry).hontun$icon();
         icon = fav != null ? fav.textureLocation() : UNKNOWN_ICON;
 
-        Object[] now = {tab, selServer, changesOnly, log, addr, s.state(), s.motd, s.ping, s.protocol, s.players, s.version,
+        Object[] now = {tab, selServer, subPage, shotIndex, changesOnly, log, addr, s.state(), s.motd, s.ping, s.protocol, s.players, s.version,
                 HontunTheme.mode(), HontunTheme.version(), iw, viewH, s.ip};
-        if (key == null || !Arrays.equals(key, now) || Util.getMillis() - builtAt > 1000) {
+        int sv = ScoutTask.version();
+        if (key == null || !Arrays.equals(key, now) || Util.getMillis() - builtAt > 1000 || sv != scoutSeen) {
             key = now;
+            scoutSeen = sv;
             rebuild();
         }
         return true;
@@ -166,6 +177,7 @@ public final class ServerListPanel extends AbstractWidget {
             Button b = Button.builder(Component.literal(spec.label()), q -> {
                 if (spec.act() != null) spec.act().run();
             }).bounds(0, 0, spec.width(), btnH()).build();
+            b.active = spec.act() != null;
             buttons.add(b);
             specs.add(spec);
         }
@@ -203,7 +215,7 @@ public final class ServerListPanel extends AbstractWidget {
         return Paint.w(Paint.c(PanelPages.TABS[i])) + (count == null ? 0 : gap + Paint.w(Paint.c(count)));
     }
 
-    private static int btnH() {
+    static int btnH() {
         return HontunTheme.hvanilla() || Paint.vanilla() ? 20 : 16;
     }
 
@@ -211,6 +223,30 @@ public final class ServerListPanel extends AbstractWidget {
 
     private void clampScroll() {
         scroll = Math.max(0, Math.min(scroll, maxScroll()));
+    }
+
+    private boolean scrollable() {
+        return doc.height > viewH && maxScroll() > 0;
+    }
+
+    private int thumbH() {
+        return Math.min(viewH, Math.max(20, viewH * viewH / doc.height));
+    }
+
+    private int thumbTop() {
+        return bodyY + (int) ((viewH - thumbH()) * (scroll / maxScroll()));
+    }
+
+    private boolean onScrollbar(double mx, double my) {
+        if (!scrollable()) return false;
+        int sx = ix + iw + (PAD - Paint.scrollbarW()) / 2;
+        return mx >= sx - 3 && mx < sx + Paint.scrollbarW() + 3 && my >= bodyY && my < bodyB;
+    }
+
+    private void scrollToThumb(int top) {
+        int span = viewH - thumbH();
+        scroll = span <= 0 ? 0 : (double) (top - bodyY) / span * maxScroll();
+        clampScroll();
     }
 
     private static float easeOut(float t) {
@@ -320,11 +356,14 @@ public final class ServerListPanel extends AbstractWidget {
             Doc.Btn spec = specs.get(i);
             Doc.Item a = spec.anchor();
             b.setX(ix + a.x + a.w - spec.rightInset() - spec.width());
-            b.setY(oy + a.y + (a.h - b.getHeight()) / 2);
+            b.setY(oy + a.y + (spec.top() >= 0 ? spec.top() : (a.h - b.getHeight()) / 2));
             b.visible = b.getY() + b.getHeight() > bodyY && b.getY() < bodyB;
             if (!b.visible) continue;
             b.extractRenderState(g, hx, hy, delta);
-            if (HontunTheme.modern2() && spec.icon() >= 0 && spec.width() > 30) {
+            if (spec.label().isEmpty() && spec.icon() >= 0) {
+                int sub = Paint.sub(), col = !b.active ? (sub & 0x00FFFFFF) | 0x60000000 : b.isHovered() ? Paint.acc() : sub;
+                Paint.icon(g, spec.icon(), b.getX() + (b.getWidth() - Paint.iconW(spec.icon())) / 2, b.getY() + (b.getHeight() - 8) / 2, col);
+            } else if (HontunTheme.modern2() && spec.icon() >= 0 && spec.width() > 30) {
                 Paint.icon(g, spec.icon(), b.getX() + 7, b.getY() + 4, b.isHovered() ? Paint.acc() : Paint.sub());
             }
         }
@@ -372,9 +411,47 @@ public final class ServerListPanel extends AbstractWidget {
         Minecraft.getInstance().keyboardHandler.setClipboard(s);
     }
 
+    void scanWithBot() {
+        ServerData s = data;
+        if (s == null) return;
+        click();
+        String error = ScoutTask.start(s);
+        if (error != null) LOG.info("Bot scan did not start: {}", error);
+        scoutSeen = -1;
+    }
+
+    void stopBot() {
+        click();
+        ScoutTask.stopCurrent();
+        scoutSeen = -1;
+    }
+
+    void botSettings() {
+        click();
+        Minecraft mc = Minecraft.getInstance();
+        mc.gui.setScreen(new BotSettingsScreen(mc.gui.screen()));
+    }
+
     void selectServer(int index) {
-        if (selServer != index) click();
+        if (selServer != index) {
+            click();
+            scroll = 0;
+            shotIndex = 0;
+        }
         selServer = index;
+    }
+
+    void setSubPage(int page) {
+        if (subPage == page) return;
+        subPage = page;
+        scroll = 0;
+        click();
+    }
+
+    void setShot(int index) {
+        if (shotIndex == index) return;
+        shotIndex = index;
+        click();
     }
 
     void showChanges(boolean only) {
@@ -428,6 +505,7 @@ public final class ServerListPanel extends AbstractWidget {
 
     private void press(MouseButtonEvent e, boolean doubleClick) {
         double mx = e.x(), my = e.y();
+        dragScroll = false;
         if (overAddress(mx, my)) {
             copy(data.ip);
             flash(addressKey(), mx, addrY - 3);
@@ -440,6 +518,16 @@ public final class ServerListPanel extends AbstractWidget {
                 click();
             }
             tab = t.tab;
+            return;
+        }
+        if (onScrollbar(mx, my)) {
+            int th = thumbH(), tt = thumbTop(), top = tt;
+            if (my < tt || my >= tt + th) {
+                top = Math.max(bodyY, Math.min((int) my - th / 2, bodyB - th));
+                scrollToThumb(top);
+            }
+            dragScroll = true;
+            dragOffY = (int) my - top;
             return;
         }
         if (!inBody(mx, my)) return;
@@ -470,12 +558,16 @@ public final class ServerListPanel extends AbstractWidget {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
-        return false;
+        if (!dragScroll) return false;
+        dragScroll = false;
+        return true;
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
-        return false;
+        if (!dragScroll || !shown) return false;
+        scrollToThumb((int) e.y() - dragOffY);
+        return true;
     }
 
     @Override

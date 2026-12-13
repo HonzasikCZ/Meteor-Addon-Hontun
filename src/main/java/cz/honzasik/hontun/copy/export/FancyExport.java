@@ -235,7 +235,7 @@ public final class FancyExport {
         return l;
     }
 
-    private static Map<String, Object> itemStack(ItemInfo item) {
+    static Map<String, Object> itemStack(ItemInfo item) {
         Map<String, Object> m = Yaml.map();
         m.put("==", new Yaml.Raw("org.bukkit.inventory.ItemStack"));
         m.put("DataVersion", item.dataVersion());

@@ -1,8 +1,10 @@
 package cz.honzasik.hontun.gui.screen.server;
 
+import cz.honzasik.hontun.bot.ScoutTask;
 import cz.honzasik.hontun.serverlog.AddressInfo;
 import cz.honzasik.hontun.serverlog.DnsLookup;
 import cz.honzasik.hontun.serverlog.LogModel;
+import cz.honzasik.hontun.utils.ServerQuery;
 import cz.honzasik.hontun.utils.HontunFlags;
 import cz.honzasik.hontun.utils.HontunGeo;
 import cz.honzasik.hontun.utils.HontunTheme;
@@ -33,6 +35,8 @@ final class PanelPages {
     private static final DateTimeFormatter DAY_YEAR = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
     private static final int ROW = 18;
     private static final int MAX_CHANGES = 6;
+    private static final int MAX_STEPS = 9;
+    private static final int STEP_H = 12;
 
     private PanelPages() {}
 
@@ -121,7 +125,7 @@ final class PanelPages {
     }
 
     private static void counted(Doc d, int w, String title, int n, String sub) {
-        if (Paint.term()) sec(d, w, title, n + ", " + sub);
+        if (Paint.term()) sec(d, w, title, sub == null || sub.isBlank() ? String.valueOf(n) : n + ", " + sub);
         else sec(d, w, title + " " + n, sub);
     }
 
@@ -184,6 +188,7 @@ final class PanelPages {
     }
 
     private static void overview(ServerListPanel p, Doc d, int w) {
+        botRow(p, d, w);
         if (p.log.visited()) lastVisit(p, d, w);
         else if (p.log.loaded()) notVisited(d, w);
         int kw = ServerPages.t6(72, 72, 72, 72, 72, 78), ch = 14 + 5 * ROW + 8;
@@ -199,8 +204,195 @@ final class PanelPages {
             d.add(addressCard(p, w, ch, kw));
         }
         gap(d);
+        ServerQuery.View qv = query(p);
+        ServerQuery.Result q = qv == null ? null : qv.result();
+        if (q != null && q.open()) {
+            String soft = q.software().isBlank() ? "open" : q.software();
+            if (!q.plugins().isEmpty()) {
+                counted(d, w, "Query plugins", q.plugins().size(), soft);
+                queryGrid(d, w, q, p.wide ? 3 : 2, 10);
+            } else {
+                sec(d, w, "Query", soft + (q.pluginsHidden() ? ", plugin list turned off" : ", no plugins listed"));
+            }
+            gap(d);
+        }
         int hh = p.wide ? Math.max(90, p.viewH - filled(d)) : 90;
         d.add(new PingBars(p.log.pings(), hh));
+    }
+
+    private static void botRow(ServerListPanel p, Doc d, int w) {
+        ScoutTask.View v = ScoutTask.view(p.data.ip), other = v == null ? ScoutTask.any() : null;
+        boolean running = v != null && v.running(), busy = other != null && other.running();
+        int bh = ServerListPanel.btnH(), gap = ServerPages.btnGap(), in = w - 20, top = 6;
+        String label = running ? "Stop" : p.log.visited() ? "Scan again with bot" : "Scan with bot";
+        int bw = ServerPages.btnW(label);
+        Doc.Line head = ServerPages.head("Bot scan");
+        int room = in - bw - gap - bh - 8 - head.cur;
+        if (room < 48 && !running) {
+            label = p.log.visited() ? "Scan again" : "Scan";
+            bw = ServerPages.btnW(label);
+            room = in - bw - gap - bh - 8 - head.cur;
+        }
+        String sub = botStatus(p, v, other, busy);
+        if (room >= 24 && !sub.isEmpty()) ServerPages.sum(head, sub, Paint.dim(), room);
+        List<ScoutTask.Step> steps = v == null ? List.of() : v.steps();
+        int skip = Math.max(0, steps.size() - MAX_STEPS), rows = steps.size() - skip + (skip > 0 ? 1 : 0);
+        int body = top + bh + (rows > 0 ? 6 : 0);
+        Doc.Box card = card(body + rows * STEP_H + (rows > 0 ? 6 : top));
+        card.put(head, 10, top + (bh - head.h) / 2, in);
+        int y = body;
+        if (skip > 0) {
+            card.put(new Doc.Line(STEP_H).text(0, skip + (skip == 1 ? " earlier step" : " earlier steps"), Paint.dim(), in), 10, y, in);
+            y += STEP_H;
+        }
+        for (int i = skip; i < steps.size(); i++) {
+            card.put(stepLine(p, v, steps.get(i), in), 10, y, in);
+            y += STEP_H;
+        }
+        d.add(card);
+        String blocked = running ? null : ScoutTask.blocked();
+        Runnable act = running ? p::stopBot : blocked == null ? p::scanWithBot : null;
+        d.buttons.add(new Doc.Btn(label, card, 10 + bh + gap, bw, act, running ? Paint.CLOSE : Paint.REFRESH, top));
+        d.buttons.add(new Doc.Btn("", card, 10, bh, p::botSettings, Paint.CUBE, top));
+        gap(d);
+    }
+
+    private static String botStatus(ServerListPanel p, ScoutTask.View v, ScoutTask.View other, boolean busy) {
+        long now = System.currentTimeMillis();
+        if (v != null) {
+            return switch (v.state()) {
+                case RUNNING -> "running, " + Math.max(0L, (now - v.startedAt()) / 1000L) + " s";
+                case DONE -> "done " + ago(v.endedAt());
+                case FAILED -> "failed " + ago(v.endedAt());
+                case STOPPED -> "stopped " + ago(v.endedAt());
+            };
+        }
+        if (busy) return "busy with " + other.address();
+        for (LogModel.Visit visit : p.log.visits()) if (visit.bot) return "last scan " + ago(visit.end);
+        return p.log.loaded() ? "not scanned yet" : "";
+    }
+
+    private static Doc.Line stepLine(ServerListPanel p, ScoutTask.View v, ScoutTask.Step s, int in) {
+        int icon, color, text = Paint.sub();
+        switch (s.kind()) {
+            case DONE -> {
+                icon = Paint.CHECK;
+                color = Paint.green();
+            }
+            case FAILED -> {
+                icon = Paint.CLOSE;
+                color = Paint.red();
+                text = Paint.red();
+            }
+            case ACTIVE -> {
+                icon = Paint.iconW(Paint.REFRESH) > 0 ? Paint.REFRESH : Paint.TILDE;
+                color = Paint.acc();
+                text = Paint.text();
+            }
+            default -> {
+                icon = Paint.DOT;
+                color = Paint.dim();
+                text = Paint.dim();
+            }
+        }
+        Doc.Line l = new Doc.Line(STEP_H).at(0);
+        int iw = Paint.iconW(icon);
+        if (iw > 0) l.i(icon, color).sp(Paint.term() ? 6 : 5);
+        String at = stepTime(s.at() - v.startedAt());
+        int tw = width(at);
+        l.t(s.text(hopLabel(p, s)), text, Math.max(20, in - l.cur - tw - 8));
+        right(l, in, at, Paint.dim());
+        return l;
+    }
+
+    private static String stepTime(long ms) {
+        long t = Math.max(0L, ms);
+        if (t < 10_000L) return String.format(Locale.ROOT, "%.1f s", t / 1000.0);
+        return t / 1000L + " s";
+    }
+
+    private static String hopLabel(ServerListPanel p, ScoutTask.Step s) {
+        if (s.hop() <= 0) return "";
+        for (LogModel.Visit visit : p.log.visits()) {
+            if (visit.start != s.visit()) continue;
+            if (s.hop() <= visit.hops.size()) {
+                int server = visit.hops.get(s.hop() - 1).server();
+                if (server > 0) return "Server " + server;
+            }
+            break;
+        }
+        return s.hop() <= 1 ? "a server" : "the next server";
+    }
+
+    private static ServerQuery.View query(ServerListPanel p) {
+        AddressInfo.View a = p.addr;
+        if (a == null || a.ip().isEmpty() || a.port() <= 0) return null;
+        return ServerQuery.get(a.ip(), a.port());
+    }
+
+    private static void queryGrid(Doc d, int w, ServerQuery.Result q, int cols, int rows) {
+        List<String> names = new ArrayList<>();
+        for (ServerQuery.Plugin pl : q.plugins()) names.add(pl.name());
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        int cap = cols * rows;
+        if (names.size() > cap) {
+            int more = names.size() - (cap - 1);
+            names = new ArrayList<>(names.subList(0, cap - 1));
+            names.add("+" + more + " more");
+        }
+        grid(d, w, names, cols, true);
+    }
+
+    private static void querySection(ServerListPanel p, Doc d, int w) {
+        ServerQuery.View qv = query(p);
+        if (qv == null) return;
+        ServerQuery.Result q = qv.result();
+        gap(d);
+        String state = q == null ? "asking the server" : q.open() ? "open, " + q.latency() + " ms" : qv.loading() ? "asking the server" : "not open";
+        sec(d, w, "Query", state);
+        if (q == null || !q.open()) {
+            Doc.Para text = new Doc.Para(Paint.c(q == null ? "GameSpy4 Query on UDP port " + p.addr.port() + " is being asked."
+                    : "UDP port " + p.addr.port() + " did not answer. Servers turn Query on with enable-query, and DDoS protection usually blocks it."), Paint.sub(), 0);
+            text.measure(w - 24);
+            Doc.Box box = card(text.h + 16);
+            box.put(text, 12, 8, w - 24);
+            d.add(box);
+            return;
+        }
+        int kw = ServerPages.t6(84, 84, 84, 84, 84, 90), vm = w - 20 - kw, y = 4;
+        Doc.Box c = card(0);
+        if (!q.software().isBlank()) kv(c, y, w, "Software", kw).t(q.software(), Paint.sub(), vm);
+        else y -= ROW;
+        if (!q.version().isBlank()) kv(c, y += ROW, w, "Version", kw).t(q.version(), Paint.sub(), vm);
+        if (!q.map().isBlank()) kv(c, y += ROW, w, "World", kw).t(q.map(), Paint.sub(), vm);
+        if (q.players() >= 0) {
+            String names = q.names().isEmpty() ? null : q.names().size() + (q.names().size() == 1 ? " name listed" : " names listed");
+            kv(c, y += ROW, w, "Players", kw, q.players() + (q.maxPlayers() >= 0 ? " / " + q.maxPlayers() : ""), names);
+        }
+        String plugins = !q.plugins().isEmpty() ? q.plugins().size() + (q.plugins().size() == 1 ? " plugin listed" : " plugins listed")
+                : q.pluginsHidden() ? "plugin list turned off" : "none listed";
+        kv(c, y += ROW, w, "Plugins", kw).t(plugins, Paint.sub(), vm);
+        if (!q.hostIp().isBlank() && !"0.0.0.0".equals(q.hostIp())) {
+            kv(c, y += ROW, w, "Listens on", kw).t(q.hostIp() + (q.hostPort() > 0 ? ":" + q.hostPort() : ""), Paint.sub(), vm);
+        }
+        c.h = y + ROW + 4;
+        d.add(c);
+        if (!q.plugins().isEmpty()) {
+            d.add(new Doc.Gap(8));
+            queryGrid(d, w, q, p.wide ? 3 : 2, 40);
+        }
+        if (!q.names().isEmpty()) {
+            d.add(new Doc.Gap(8));
+            List<String> names = new ArrayList<>(q.names());
+            names.sort(String.CASE_INSENSITIVE_ORDER);
+            int cols = p.wide ? 4 : 3, cap = cols * 10;
+            if (names.size() > cap) {
+                int more = names.size() - (cap - 1);
+                names = new ArrayList<>(names.subList(0, cap - 1));
+                names.add("+" + more + " more");
+            }
+            grid(d, w, names, cols, false);
+        }
     }
 
     private static void notVisited(Doc d, int w) {
@@ -223,7 +415,7 @@ final class PanelPages {
         LogModel.ServerEntry e = p.log.lastServer();
         ZonedDateTime end = time(v.end);
         String when = p.wide ? end.format(DAY_YEAR) + " " + end.format(HM) : day(v.end);
-        sec(d, w, "Last visit", when + (e != null ? ", " + e.label() : "") + ", " + duration(v.duration()));
+        sec(d, w, "Last visit", when + (e != null ? ", " + e.label() : "") + ", " + duration(v.duration()) + (v.bot ? ", bot" : ""));
         int bh = 152, cw = w / 2;
         Doc.Box band = card(bh);
         Cell[] cells = cells(e);
@@ -577,6 +769,7 @@ final class PanelPages {
         protection(kv(c, y += ROW, w, "Protection", kw), a);
         c.h = y + ROW + 4;
         d.add(c);
+        querySection(p, d, w);
         addressHistory(p, d, w);
     }
 
@@ -740,7 +933,13 @@ final class PanelPages {
         return List.of(index);
     }
 
+    private static final String[] SUB = {"Overview", "Software", "Anticheat", "Version", "Plugins", "Players", "World", "Connection", "Channels", "Cookies"};
+
     private static void detail(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e) {
+        int shots = e.shotCount();
+        int idx = Math.max(0, Math.min(p.shotIndex, shots - 1));
+        LogModel.Shot s = e.shotAt(idx);
+
         d.add(new Doc.Gap(8));
         Doc.Line t = new Doc.Line(20);
         int tw;
@@ -751,11 +950,31 @@ final class PanelPages {
             t.big(0, e.label(), Paint.text());
             tw = Paint.bigWidth(Paint.c(e.label()));
         }
-        boolean soft = LogModel.softwareKnown(e.software);
-        if (soft && tw + 8 + Paint.pillWidth(Paint.c(e.software), Paint.NORMAL, -1) <= w) t.pill(tw + 8, e.software, Paint.NORMAL, -1);
+        boolean soft = LogModel.softwareKnown(s.software());
+        if (soft && tw + 8 + Paint.pillWidth(Paint.c(s.software()), Paint.NORMAL, -1) <= w) t.pill(tw + 8, s.software(), Paint.NORMAL, -1);
         d.add(t);
         d.add(new Doc.Gap(2));
 
+        hostPath(p, d, w, e);
+        d.add(new Doc.Gap(4));
+        datePicker(p, d, w, idx, shots, s);
+        subTabs(p, d, w);
+
+        switch (p.subPage) {
+            case 1 -> sSoftware(d, w, s);
+            case 2 -> sAnticheat(d, w, s);
+            case 3 -> sVersion(d, w, s);
+            case 4 -> sPlugins(p, d, w, s);
+            case 5 -> sPlayers(p, d, w, s);
+            case 6 -> sWorld(p, d, w, s);
+            case 7 -> sConnection(p, d, w, e, s);
+            case 8 -> sChannels(p, d, w, s);
+            case 9 -> sCookies(p, d, w, s);
+            default -> sOverview(p, d, w, e, s);
+        }
+    }
+
+    private static void hostPath(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e) {
         List<Integer> way = way(p.log, e.index);
         Doc.Line b = new Doc.Line(12).at(0);
         int tail = 0;
@@ -769,47 +988,258 @@ final class PanelPages {
             b.t(show.get(i) > 0 ? "Server " + show.get(i) : "?", i == show.size() - 1 ? Paint.acc() : Paint.dim());
         }
         d.add(b);
-        d.add(new Doc.Gap(4));
+    }
 
-        int kw = ServerPages.t6(88, 88, 88, 88, 88, 90), y = 4;
-        Doc.Box c = card(0);
-        kv(c, y, w, "Software", kw, soft ? e.software : "unknown", soft && !e.confidence.isBlank() ? e.confidence.toLowerCase(Locale.ROOT).replace(" confidence", "") : null);
-        boolean ver = !e.version.isBlank() && !"unknown".equalsIgnoreCase(e.version);
-        String why = e.versionWhy.strip();
+    private static void datePicker(ServerListPanel p, Doc d, int w, int idx, int shots, LogModel.Shot s) {
+        Doc.Box box = card(20);
+        Doc.Line l = new Doc.Line(20).at(0);
+        boolean newer = idx > 0, older = idx < shots - 1;
+        int ay = 0;
+        l.text(10, "<", older ? Paint.acc() : Paint.dim(), 10).last().on(older ? () -> p.setShot(idx + 1) : null).pad(6);
+        String tag = idx == 0 ? "Latest" : "Snapshot " + (shots - idx) + " of " + shots;
+        String when = day(s.at());
+        if (s.firstAt() > 0 && s.firstAt() < s.at() - 86_400_000L) when = day(s.firstAt()) + " to " + when;
+        String mid = tag + " · " + when + (s.bot() ? " · bot" : "");
+        int rx = w - 16 - width(">");
+        l.text(24, mid, Paint.sub(), Math.max(20, rx - 8 - 24));
+        l.text(rx, ">", newer ? Paint.acc() : Paint.dim()).last().on(newer ? () -> p.setShot(idx - 1) : null).pad(6);
+        box.put(l, 8, ay, w - 16);
+        d.add(box);
+        d.add(new Doc.Gap(6));
+    }
+
+    private static void subTabs(ServerListPanel p, Doc d, int w) {
+        int gap = Paint.term() ? 8 : 10, x = 0;
+        Doc.Line line = new Doc.Line(13).at(0);
+        for (int i = 0; i < SUB.length; i++) {
+            int tw = width(SUB[i]);
+            if (x > 0 && x + tw > w) {
+                d.add(line);
+                line = new Doc.Line(13).at(0);
+                x = 0;
+            }
+            boolean on = i == p.subPage;
+            int page = i;
+            line.text(x, SUB[i], on ? Paint.acc() : Paint.dim()).last().on(() -> p.setSubPage(page));
+            x += tw + gap;
+        }
+        d.add(line);
+        d.add(new Doc.Gap(6));
+    }
+
+    private static Doc.Box kvCard() {
+        return card(0);
+    }
+
+    private static void endCard(Doc d, Doc.Box c, int rows) {
+        c.h = 4 + rows * ROW + 4;
+        d.add(c);
+    }
+
+    private static String conf(String confidence) {
+        return confidence == null || confidence.isBlank() ? null : confidence.toLowerCase(Locale.ROOT).replace(" confidence", "");
+    }
+
+    private static void sOverview(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e, LogModel.Shot s) {
+        boolean soft = LogModel.softwareKnown(s.software());
+        int kw = ServerPages.t6(88, 88, 88, 88, 88, 90), y = 4, rows = 0;
+        Doc.Box c = kvCard();
+        kv(c, y, w, "Software", kw, soft ? s.software() : "unknown", soft ? conf(s.confidence()) : null);
+        rows++;
+        boolean ver = !s.version().isBlank() && !"unknown".equalsIgnoreCase(s.version());
+        String why = s.versionWhy().strip();
         if (why.toLowerCase(Locale.ROOT).startsWith("from the ")) why = why.substring(9);
-        kv(c, y += ROW, w, "Real version", kw, ver ? e.version : "unknown", ver ? why : null);
-        boolean named = LogModel.named(e.anticheat);
-        kv(c, y += ROW, w, "Anticheat", kw, named ? e.anticheat : LogModel.NONE_FOUND.equals(e.anticheat) ? "none found" : "unknown",
-                named ? e.anticheatConfidence.toLowerCase(Locale.ROOT).replace(" confidence", "") : null);
-        kv(c, y += ROW, w, "World", kw, e.world.isBlank() ? "unknown" : e.world, null);
+        kv(c, y += ROW, w, "Real version", kw, ver ? s.version() : "unknown", ver ? why : null);
+        rows++;
+        boolean named = LogModel.named(s.anticheat());
+        kv(c, y += ROW, w, "Anticheat", kw, named ? s.anticheat() : LogModel.NONE_FOUND.equals(s.anticheat()) ? "none found" : "unknown",
+                named ? conf(s.anticheatConfidence()) : null);
+        rows++;
+        kv(c, y += ROW, w, "World", kw, s.world().isBlank() ? "unknown" : s.world(), null);
+        rows++;
         String how = LogModel.howText(e.how);
         kv(c, y += ROW, w, "Jump seen by", kw, how.isEmpty() ? "unknown" : how, null);
-        for (LogModel.Pack pack : e.packs) {
+        rows++;
+        for (LogModel.Pack pack : s.packs()) {
             Doc.Line l = kv(c, y += ROW, w, "Resource pack", kw);
             String origin = "PROXY".equals(pack.origin()) ? "Proxy" : "BACKEND".equals(pack.origin()) ? "Backend" : "Unknown";
             Doc.Tip tip = Doc.Tip.of(List.of(Paint.c(origin), Paint.c(ServerPages.cap(ServerPages.or(pack.why(), "no reason logged"))),
                     Paint.c(ServerPages.cap(ServerPages.or(pack.loaded(), "")))));
             l.t(origin, Paint.sub()).last().tip(tip);
             if (!pack.loaded().isBlank()) l.sp(ServerPages.kvGap()).t(pack.loaded(), Paint.dim(), Math.max(20, w - 20 - l.cur)).last().tip(tip);
+            rows++;
         }
         kv(c, y += ROW, w, "Visits", kw, String.valueOf(e.visits), e.firstSeen > 0 ? "first " + day(e.firstSeen) : null);
-        c.h = y + ROW + 4;
-        d.add(c);
+        rows++;
+        endCard(d, c, rows);
 
         gap(d);
-        if (e.pluginsAt <= 0) {
-            sec(d, w, "Plugins", "not scanned on this server");
-        } else {
-            List<String> names = new ArrayList<>(e.plugins);
-            names.sort(String.CASE_INSENSITIVE_ORDER);
-            if (names.isEmpty()) sec(d, w, "Plugins", "none found");
-            else counted(d, w, "Plugins", names.size(), "from " + day(e.pluginsAt));
-            if (!names.isEmpty()) grid(d, w, names, p.wide ? 3 : 2, true);
-        }
-        if (!e.players.isEmpty()) {
+        pluginSummary(p, d, w, s);
+        if (!s.players().isEmpty()) {
             gap(d);
-            counted(d, w, "Players seen", e.players.size(), "latest first");
-            grid(d, w, e.players, p.wide ? 3 : 2, false);
+            counted(d, w, "Players seen", s.players().size(), "latest first");
+            grid(d, w, s.players(), p.wide ? 3 : 2, false);
+        }
+    }
+
+    private static void pluginSummary(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+        if (s.pluginsAt() <= 0) {
+            sec(d, w, "Plugins", "not scanned on this join");
+            return;
+        }
+        List<String> names = new ArrayList<>(s.plugins());
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        if (names.isEmpty()) {
+            sec(d, w, "Plugins", "none found");
+            return;
+        }
+        counted(d, w, "Plugins", names.size(), "from " + day(s.pluginsAt()));
+        grid(d, w, names, p.wide ? 3 : 2, true);
+    }
+
+    private static void sSoftware(Doc d, int w, LogModel.Shot s) {
+        boolean soft = LogModel.softwareKnown(s.software());
+        int kw = ServerPages.t6(104, 104, 100, 104, 104, 104), y = 4, rows = 0;
+        Doc.Box c = kvCard();
+        kv(c, y, w, "Software", kw, soft ? s.software() : "unknown", soft ? conf(s.confidence()) : null);
+        rows++;
+        kv(c, y += ROW, w, "Structure", kw, s.family().isBlank() ? "unknown" : ServerPages.cap(s.family()), null);
+        rows++;
+        kv(c, y += ROW, w, "Name seen in", kw, s.nameOrigin().isBlank() ? "unknown" : "CONFIG".equalsIgnoreCase(s.nameOrigin()) ? "server config" : "built-in", null);
+        rows++;
+        kv(c, y += ROW, w, "Brand", kw, s.brand().isBlank() ? "not seen" : s.brand(), null);
+        rows++;
+        String proxy = s.proxy().isBlank() ? (s.proxyKnown() ? "none detected" : "not known yet") : ServerPages.cap(s.proxy().split(" \\+ ")[0]);
+        kv(c, y += ROW, w, "Proxy", kw, proxy, s.rewritesBrand() ? "rewrites brand" : null);
+        rows++;
+        endCard(d, c, rows);
+    }
+
+    private static void sAnticheat(Doc d, int w, LogModel.Shot s) {
+        boolean named = LogModel.named(s.anticheat());
+        boolean none = LogModel.NONE_FOUND.equals(s.anticheat());
+        int kw = ServerPages.t6(104, 104, 100, 104, 104, 104), y = 4, rows = 0;
+        Doc.Box c = kvCard();
+        kv(c, y, w, "Anticheat", kw, named ? s.anticheat() : none ? "none found" : "unknown", named ? conf(s.anticheatConfidence()) : null);
+        rows++;
+        kv(c, y += ROW, w, "Confidence", kw, named && !s.anticheatConfidence().isBlank() ? ServerPages.cap(s.anticheatConfidence()) : "—", null);
+        rows++;
+        kv(c, y += ROW, w, "Detected via", kw, named && !s.anticheatSource().isBlank() ? s.anticheatSource() : "—", null);
+        rows++;
+        endCard(d, c, rows);
+        if (none) {
+            gap(d);
+            d.add(Doc.note("No anticheat plugin or packet was seen on this join. That is not proof there is none."));
+        }
+    }
+
+    private static void sVersion(Doc d, int w, LogModel.Shot s) {
+        boolean ver = !s.version().isBlank() && !"unknown".equalsIgnoreCase(s.version());
+        int kw = ServerPages.t6(104, 104, 100, 104, 104, 104), y = 4, rows = 0;
+        Doc.Box c = kvCard();
+        kv(c, y, w, "Real version", kw, ver ? ServerPages.cap(s.version()) : "unknown", null);
+        rows++;
+        kv(c, y += ROW, w, "How we know", kw, ver && !s.versionWhy().isBlank() ? ServerPages.cap(s.versionWhy()) : "not enough signals", null);
+        rows++;
+        kv(c, y += ROW, w, "Exact", kw, !ver ? "—" : s.versionExact() ? "yes, a single version" : "a range, not exact", null);
+        rows++;
+        endCard(d, c, rows);
+    }
+
+    private static void sPlugins(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+        pluginSummary(p, d, w, s);
+    }
+
+    private static void sPlayers(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+        if (s.players().isEmpty()) {
+            sec(d, w, "Players", "none seen on this join");
+            return;
+        }
+        counted(d, w, "Players seen", s.players().size(), "latest first");
+        grid(d, w, s.players(), p.wide ? 3 : 2, false);
+    }
+
+    private static void sWorld(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+        int kw = ServerPages.t6(120, 120, 116, 120, 120, 120), y = 4, rows = 0;
+        Doc.Box c = kvCard();
+        kv(c, y, w, "Dimension", kw, s.world().isBlank() ? "unknown" : s.world(), null);
+        rows++;
+        kv(c, y += ROW, w, "Max players", kw, s.maxPlayers() >= 0 ? String.valueOf(s.maxPlayers()) : "unknown", null);
+        rows++;
+        kv(c, y += ROW, w, "View distance", kw, s.viewDistance() >= 0 ? s.viewDistance() + " chunks" : "unknown", null);
+        rows++;
+        kv(c, y += ROW, w, "Simulation", kw, s.simulationDistance() >= 0 ? s.simulationDistance() + " chunks" : "unknown", null);
+        rows++;
+        kv(c, y += ROW, w, "Secure chat", kw, s.secureChat() < 0 ? "unknown" : s.secureChat() == 1 ? "enforced" : "not enforced", null);
+        rows++;
+        kv(c, y += ROW, w, "Hardcore", kw, s.hardcore() < 0 ? "unknown" : s.hardcore() == 1 ? "yes" : "no", null);
+        rows++;
+        endCard(d, c, rows);
+        if (!s.levels().isEmpty()) {
+            gap(d);
+            counted(d, w, "Dimensions", s.levels().size(), "sent at login");
+            grid(d, w, s.levels(), p.wide ? 2 : 1, false);
+        }
+    }
+
+    private static void sConnection(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e, LogModel.Shot s) {
+        int kw = ServerPages.t6(104, 104, 100, 104, 104, 104), y = 4, rows = 0;
+        Doc.Box c = kvCard();
+        String[] hops = s.proxy().isBlank() ? new String[0] : s.proxy().split(" \\+ ");
+        if (hops.length > 0) {
+            kv(c, y, w, "Proxy", kw, ServerPages.cap(hops[0]), "at least " + ServerPages.plural(hops.length, "hop", "hops"));
+        } else {
+            kv(c, y, w, "Proxy", kw, s.proxyKnown() ? "none detected" : "not known yet", null);
+        }
+        rows++;
+        String how = LogModel.howText(e.how);
+        kv(c, y += ROW, w, "Jump seen by", kw, how.isEmpty() ? "unknown" : how, null);
+        rows++;
+        endCard(d, c, rows);
+
+        gap(d);
+        if (s.packs().isEmpty()) {
+            sec(d, w, "Resource pack", "none offered on this join");
+            return;
+        }
+        counted(d, w, "Resource packs", s.packs().size(), null);
+        int pkw = ServerPages.t6(104, 104, 100, 104, 104, 104);
+        for (LogModel.Pack pack : s.packs()) {
+            int y2 = 4, r2 = 0;
+            Doc.Box pc = kvCard();
+            String origin = "PROXY".equals(pack.origin()) ? "Proxy" : "BACKEND".equals(pack.origin()) ? "Backend" : "Unknown";
+            kv(pc, y2, w, "From", pkw, origin, pack.required() ? "required" : "optional");
+            r2++;
+            kv(pc, y2 += ROW, w, "State", pkw, pack.loaded().isBlank() ? ServerPages.cap(ServerPages.or(pack.state(), "unknown")) : pack.loaded(), null);
+            r2++;
+            if (!pack.why().isBlank()) {
+                kv(pc, y2 += ROW, w, "How we know", pkw, ServerPages.cap(pack.why()), null);
+                r2++;
+            }
+            endCard(d, pc, r2);
+            d.add(new Doc.Gap(4));
+        }
+    }
+
+    private static void sChannels(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+        if (!s.channelNames().isEmpty()) {
+            counted(d, w, "Plugin channels", s.channelNames().size(), "registered or seen");
+            grid(d, w, s.channelNames(), p.wide ? 2 : 1, false);
+        } else if (s.channels() > 0) {
+            sec(d, w, "Plugin channels", s.channels() + " seen, names not logged");
+        } else {
+            sec(d, w, "Plugin channels", "none seen on this join");
+        }
+    }
+
+    private static void sCookies(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+        if (!s.cookieNames().isEmpty()) {
+            counted(d, w, "Cookies", s.cookieNames().size(), "stored or read");
+            grid(d, w, s.cookieNames(), p.wide ? 2 : 1, false);
+        } else if (s.cookies() > 0) {
+            sec(d, w, "Cookies", s.cookies() + " seen, names not logged");
+        } else {
+            sec(d, w, "Cookies", "none seen on this join");
         }
     }
 
@@ -938,7 +1368,7 @@ final class PanelPages {
         Doc.Box c = card(head + lines * 14);
         ZonedDateTime a = time(v.start), b = time(v.end);
         Doc.Line t = new Doc.Line(10).at(0);
-        String dur = v.open ? "playing" : duration(v.duration());
+        String dur = (v.bot ? "bot, " : "") + (v.open ? v.bot ? "scanning" : "playing" : duration(v.duration()));
         int dw = width(dur);
         t.t(a.format(HM) + " – " + (v.open ? "now" : b.format(HM)), Paint.dim());
         int px = Math.max(78, width("00:00 – 00:00") + 10);

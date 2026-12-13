@@ -96,7 +96,9 @@ public abstract class ServerCommandMixin {
             .then(LiteralArgumentBuilder.<ClientSuggestionProvider>literal("default")
                 .executes(c -> { PluginScanner.INSTANCE.run(true, true, false, false); hontun$open(ServerInfoScreen.Page.PLUGINS); return 1; }))
             .then(LiteralArgumentBuilder.<ClientSuggestionProvider>literal("bypass")
-                .executes(c -> { PluginScanner.INSTANCE.run(false, false, true, false); hontun$open(ServerInfoScreen.Page.PLUGINS); return 1; })));
+                .executes(c -> { PluginScanner.INSTANCE.run(false, false, true, false); hontun$open(ServerInfoScreen.Page.PLUGINS); return 1; }))
+            .then(LiteralArgumentBuilder.<ClientSuggestionProvider>literal("query")
+                .executes(c -> { PluginScanner.INSTANCE.run(false, false, false, false, true); hontun$open(ServerInfoScreen.Page.PLUGINS); return 1; })));
 
         builder.then(LiteralArgumentBuilder.<ClientSuggestionProvider>literal("channels")
             .executes(c -> { if (!hontun$open(ServerInfoScreen.Page.CHANNELS)) hontun$printChannels(); return 1; }));

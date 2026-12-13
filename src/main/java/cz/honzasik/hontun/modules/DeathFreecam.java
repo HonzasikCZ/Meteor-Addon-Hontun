@@ -261,7 +261,12 @@ public class DeathFreecam extends Module {
                 if (fc != null) applySpeed(fc, sprint ? savedSpeed * sprintSpeed.get() : savedSpeed);
             }
         }
-        boolean down = returnKey.get().isPressed();
+        boolean down;
+        try {
+            down = returnKey.get().isPressed();
+        } catch (ArrayIndexOutOfBoundsException e) {
+            down = false;
+        }
         if (inFreecam && down && !returnKeyWasDown && mc.gui.screen() == null) exitFreecam();
         returnKeyWasDown = down;
     }
