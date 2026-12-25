@@ -1,14 +1,17 @@
 package cz.honzasik.hontun.copy.capture;
 
+import cz.honzasik.hontun.copy.SoundLog;
 import cz.honzasik.hontun.copy.StyledText;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 public final class MenuCapture {
     public record Kind(String type, int size) {}
@@ -54,14 +57,23 @@ public final class MenuCapture {
     }
 
     public static MenuSnapshot take(AbstractContainerScreen<?> screen) {
-        AbstractContainerMenu menu = screen.getMenu();
-        Kind kind = kind(menu);
+        Kind kind = kind(screen.getMenu());
+        if (kind == null) return null;
+        List<ItemStack> stacks = new ArrayList<>();
+        for (int i = 0; i < kind.size(); i++) stacks.add(screen.getMenu().slots.get(i).getItem());
+        return take(screen, stacks);
+    }
+
+    public static MenuSnapshot take(AbstractContainerScreen<?> screen, List<ItemStack> stacks) {
+        Kind kind = kind(screen.getMenu());
         if (kind == null) return null;
         List<MenuSnapshot.Slot> slots = new ArrayList<>();
-        for (int i = 0; i < kind.size(); i++) {
-            MenuItemInfo item = MenuItemInfo.of(menu.slots.get(i).getItem());
+        for (int i = 0; i < kind.size() && i < stacks.size(); i++) {
+            MenuItemInfo item = MenuItemInfo.of(stacks.get(i));
             if (item != null) slots.add(new MenuSnapshot.Slot(i, item));
         }
-        return new MenuSnapshot(kind.type(), kind.size(), StyledText.of(screen.getTitle()), List.copyOf(slots));
+        String id = UUID.randomUUID().toString().substring(0, 13);
+        return new MenuSnapshot(kind.type(), kind.size(), StyledText.of(screen.getTitle()), List.copyOf(slots), id,
+            SoundLog.opening(screen.getMenu().containerId), List.of());
     }
 }

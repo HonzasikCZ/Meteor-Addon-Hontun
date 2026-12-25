@@ -6,7 +6,6 @@ import cz.honzasik.hontun.modules.ChannelPresets;
 import cz.honzasik.hontun.modules.ChannelSender;
 import meteordevelopment.meteorclient.commands.Command;
 import meteordevelopment.meteorclient.systems.modules.Modules;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.commands.SharedSuggestionProvider;
 
 import java.util.List;
@@ -17,7 +16,7 @@ public class ChannelSenderCommand extends Command {
     }
 
     @Override
-    public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+    public void build(LiteralArgumentBuilder builder) {
         builder.then(literal("preset")
             .then(literal("save").then(argument("name", StringArgumentType.word()).executes(ctx -> {
                 ChannelSender m = module();

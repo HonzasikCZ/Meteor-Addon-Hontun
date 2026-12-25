@@ -4,11 +4,13 @@ import cz.honzasik.hontun.commands.PluginScanner;
 import cz.honzasik.hontun.modules.AnticheatDetect;
 import cz.honzasik.hontun.modules.ChannelFetcher;
 import cz.honzasik.hontun.utils.CookieObserver;
+import cz.honzasik.hontun.utils.OtherNamespaces;
 import cz.honzasik.hontun.utils.RealVersion;
 import cz.honzasik.hontun.utils.ResourcePackInfo;
 import cz.honzasik.hontun.utils.ScanTarget;
 import cz.honzasik.hontun.utils.ServerSoftware;
 import cz.honzasik.hontun.utils.VersionKeeper;
+import cz.honzasik.hontun.utils.WorldIds;
 import cz.honzasik.hontun.utils.WorldInfo;
 import meteordevelopment.meteorclient.MeteorClient;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -19,7 +21,6 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -174,9 +175,12 @@ public final class SnapshotCollector {
         } catch (Throwable ignored) {
         }
 
-        List<String> plugins = null;
+        List<String> plugins = null, others = List.of();
         try {
-            if (scanned && !PluginScanner.INSTANCE.running()) plugins = PluginScanner.INSTANCE.results();
+            if (scanned && !PluginScanner.INSTANCE.running()) {
+                plugins = PluginScanner.INSTANCE.results();
+                others = PluginScanner.INSTANCE.others().stream().map(OtherNamespaces.Space::name).toList();
+            }
         } catch (Throwable ignored) {
         }
 
@@ -201,21 +205,16 @@ public final class SnapshotCollector {
             }
             cookies = ck.size();
             cookieNames = ck.stream().distinct().sorted(String.CASE_INSENSITIVE_ORDER).limit(LogModel.MAX_LIST).toList();
-            Set<String> all = new LinkedHashSet<>();
-            synchronized (ChannelFetcher.REGISTERED) {
-                all.addAll(ChannelFetcher.REGISTERED);
-            }
-            synchronized (ChannelFetcher.SEEN) {
-                all.addAll(ChannelFetcher.SEEN);
-            }
+            Set<String> all = ChannelFetcher.names();
             channels = all.size();
             channelNames = all.stream().sorted().limit(LogModel.MAX_LIST).toList();
         } catch (Throwable ignored) {
         }
 
         return new LogModel.Snapshot(software, family, r == null ? "" : str(r.confidence()), origin, r == null ? "" : str(r.brand()),
-                proxy, rewrites, version, why, exact, ac, acConfidence, acSource, acNone, world, levels, maxPlayers, view, simulation,
-                secure, hardcore, plugins, players, packs, cookies, channels, channelNames, cookieNames);
+                r == null || r.proxyInfo() == null || proxy.isEmpty() ? proxy : r.proxyInfo().label(), rewrites, version, why, exact, ac, acConfidence, acSource, acNone, world, levels, maxPlayers, view, simulation,
+                secure, hardcore, plugins, others, players, packs, cookies, channels, channelNames, cookieNames, WorldIds.all(),
+                !PluginScanner.INSTANCE.full());
     }
 
     private static boolean rewrites(ServerSoftware.Result r, String proxy) {

@@ -1,6 +1,12 @@
 package cz.honzasik.hontun.copy.export;
 
+import cz.honzasik.hontun.copy.capture.ItemInfo;
 import cz.honzasik.hontun.copy.capture.MenuItemInfo;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.TagParser;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -35,6 +41,23 @@ final class BukkitStack {
             }
             return Base64.getEncoder().encodeToString(bytes.toByteArray());
         } catch (IOException e) {
+            return null;
+        }
+    }
+
+    static String itemMeta(ItemInfo info) {
+        if (info == null || info.components().isEmpty()) return null;
+        try {
+            TagParser<Tag> parser = TagParser.create(NbtOps.INSTANCE);
+            CompoundTag kept = new CompoundTag();
+            for (Map.Entry<String, String> e : info.components().entrySet()) {
+                if (!e.getKey().startsWith("!")) kept.put(e.getKey(), parser.parseFully(e.getValue()));
+            }
+            if (kept.isEmpty()) return null;
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            NbtIo.writeCompressed(kept, bytes);
+            return itemMeta(Base64.getEncoder().encodeToString(bytes.toByteArray()));
+        } catch (Exception e) {
             return null;
         }
     }

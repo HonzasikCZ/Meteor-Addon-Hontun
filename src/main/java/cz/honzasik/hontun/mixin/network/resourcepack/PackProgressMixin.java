@@ -1,8 +1,10 @@
 package cz.honzasik.hontun.mixin.network.resourcepack;
 
+import cz.honzasik.hontun.utils.PackLoads;
 import cz.honzasik.hontun.utils.PackTracker;
 import net.minecraft.client.resources.server.DownloadedPackSource;
 import net.minecraft.client.resources.server.PackLoadFeedback;
+import net.minecraft.client.resources.server.PackReloadConfig;
 import net.minecraft.network.Connection;
 import net.minecraft.util.HttpUtil;
 import org.spongepowered.asm.mixin.Mixin;
@@ -37,8 +39,21 @@ public abstract class PackProgressMixin {
         PackTracker.pushed(id);
     }
 
+    @Inject(method = "startReload", at = @At("HEAD"))
+    private void hontun$readLoaded(PackReloadConfig.Callbacks callbacks, CallbackInfo ci) {
+        try {
+            PackLoads.reloading(callbacks.packsToLoad());
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Inject(method = "popPack", at = @At("HEAD"))
     private void hontun$popped(UUID id, CallbackInfo ci) {
         PackTracker.popped(id);
+    }
+
+    @Inject(method = "popAll", at = @At("HEAD"))
+    private void hontun$poppedAll(CallbackInfo ci) {
+        PackTracker.poppedAll();
     }
 }

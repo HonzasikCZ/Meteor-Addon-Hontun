@@ -24,6 +24,7 @@ public final class VersionProbe {
             RealVersion.CORE, "Core pack",
             RealVersion.VIA, "ViaVersion",
             RealVersion.VFP, "ViaFabricPlus",
+            RealVersion.QUERY, "Query",
             RealVersion.PING, "Ping",
             RealVersion.TAGS, "Tags",
             RealVersion.REGISTRIES, "Registries",

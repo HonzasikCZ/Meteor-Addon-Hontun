@@ -139,6 +139,14 @@ public class HontunRenderer implements RoundedRectRenderer {
         clipMaxY = (float) maxY;
     }
 
+    public void clipStart(GuiRenderer renderer, double left, double top, double right, double bottom) {
+        if (clipEnabled) {
+            left = Math.max(left, clipMinX);
+            top = Math.max(top, clipMinY);
+        }
+        renderer.scissorStart(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+    }
+
     public void clearClipRect() {
         clipEnabled = false;
         clipMinX = 0f;

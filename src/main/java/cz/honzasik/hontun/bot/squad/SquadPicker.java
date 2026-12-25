@@ -38,6 +38,14 @@ final class SquadPicker {
         return action != null;
     }
 
+    boolean aiming() {
+        return aimed != null;
+    }
+
+    int seconds() {
+        return Math.max(0, (TIMEOUT - ticks + 19) / 20);
+    }
+
     void start(IntConsumer action) {
         this.action = action;
         aimed = null;
@@ -103,6 +111,6 @@ final class SquadPicker {
     }
 
     static Component hint() {
-        return Component.literal("Aim at a bot (it gets a blue box) and left-click it.");
+        return Component.literal("Pick a bot with a left-click.");
     }
 }

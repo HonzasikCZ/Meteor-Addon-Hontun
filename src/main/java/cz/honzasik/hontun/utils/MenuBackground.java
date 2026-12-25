@@ -2,6 +2,7 @@ package cz.honzasik.hontun.utils;
 
 import cz.honzasik.hontun.gui.render.BlockyHorizon;
 import cz.honzasik.hontun.gui.render.MatrixRain;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import java.util.Random;
@@ -82,12 +83,14 @@ public class MenuBackground {
         g.fillGradient(0, 0, width, height, argb(topA, lerp(TOP_A, TOP_B, s)), argb(botA, lerp(BOT_A, BOT_B, s)));
 
         int count = !particles ? 0 : (modern ? PARTICLES.length / 2 : PARTICLES.length);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         for (int i = 0; i < count; i++) {
             Particle p = PARTICLES[i];
             p.update(width, height, dt);
             int x = (int) p.x, y = (int) p.y;
-            g.fill(x, y, x + p.size, y + p.size, p.color);
+            b.fill(x, y, x + p.size, y + p.size, p.color);
         }
+        b.flush();
     }
 
     private static void refreshColors() {

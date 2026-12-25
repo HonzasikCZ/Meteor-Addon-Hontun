@@ -3,6 +3,7 @@ package com.mrmelon54.DraggableLists.render;
 import com.mrmelon54.DraggableLists.theme.HontunBridge;
 import com.mrmelon54.DraggableLists.theme.Palette;
 import cz.honzasik.hontun.gui.render.RoundedGui;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -50,9 +51,11 @@ public final class HontunJoinZone {
     }
 
     private static void arrowRight(GuiGraphicsExtractor graphics, int x, int centreY, int size, int argb) {
+        HontunShapes.Batch b = new HontunShapes.Batch(graphics);
         for (int i = 0; i < size; i++) {
             int half = size - 1 - i;
-            graphics.fill(x + i, centreY - half, x + i + 1, centreY + half + 1, argb);
+            b.fill(x + i, centreY - half, x + i + 1, centreY + half + 1, argb);
         }
+        b.flush();
     }
 }

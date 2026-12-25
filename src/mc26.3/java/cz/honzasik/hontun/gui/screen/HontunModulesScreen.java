@@ -30,7 +30,6 @@ import meteordevelopment.meteorclient.systems.config.Config;
 import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
-import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.utils.misc.NbtUtils;
 import meteordevelopment.meteorclient.utils.render.color.Color;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -53,6 +52,8 @@ import org.jspecify.annotations.NonNull;
 public class HontunModulesScreen extends TabScreen {
     private final HontunGuiTheme theme;
     private WCategoryController controller;
+    private WWindow searchWindow;
+    private WTextBox searchTextBox;
 
     private boolean showGrid = false;
     private float gridFade;
@@ -125,20 +126,26 @@ public class HontunModulesScreen extends TabScreen {
     public boolean keyPressed(@NonNull KeyEvent input) {
         super.keyPressed(input);
 
-        if (!theme.hontunSearchScreen.get()) return false;
-
         int keyCode = input.key();
         int modifiers = input.modifiers() & (InputConstants.MOD_SHIFT | InputConstants.MOD_CONTROL | InputConstants.MOD_ALT | InputConstants.MOD_SUPER);
         int wanted = Util.getPlatform() == Util.OS.OSX ? InputConstants.MOD_SUPER : InputConstants.MOD_CONTROL;
 
         boolean control = modifiers != 0 && (modifiers & ~wanted) == 0;
 
-        if (control && keyCode == InputConstants.KEY_F) {
-            mc.gui.setScreen(new HontunSearchScreen(theme));
-            return true;
-        }
+        if (control && keyCode == InputConstants.KEY_F) return openSearch();
 
         return false;
+    }
+
+    private boolean openSearch() {
+        if (theme.hontunSearchScreen.get()) {
+            mc.gui.setScreen(new HontunSearchScreen(theme));
+        } else if (searchWindow != null) {
+            searchWindow.setExpanded(true);
+            searchTextBox.setFocused(true);
+            searchTextBox.setCursorMax();
+        }
+        return true;
     }
 
     @Override
@@ -245,6 +252,8 @@ public class HontunModulesScreen extends TabScreen {
         w.add(l).expandX();
         createSearchW(l, text.get());
 
+        searchWindow = w;
+        searchTextBox = text;
         return w;
     }
 

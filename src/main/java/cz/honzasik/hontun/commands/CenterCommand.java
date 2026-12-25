@@ -4,7 +4,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import meteordevelopment.meteorclient.commands.Command;
 import meteordevelopment.meteorclient.utils.Utils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.util.Mth;
@@ -19,7 +18,7 @@ public class CenterCommand extends Command {
     }
 
     @Override
-    public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+    public void build(LiteralArgumentBuilder builder) {
         builder.executes(ctx -> { position(); return SINGLE_SUCCESS; });
         builder.then(literal("position").executes(ctx -> { position(); return SINGLE_SUCCESS; }));
         builder.then(literal("look").executes(ctx -> { look(); return SINGLE_SUCCESS; }));

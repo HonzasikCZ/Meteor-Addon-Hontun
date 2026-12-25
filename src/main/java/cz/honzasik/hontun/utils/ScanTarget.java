@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.utils;
 
+
 import com.mojang.brigadier.CommandDispatcher;
 import cz.honzasik.hontun.mixin.network.custompayload.ClientListenerConnectionAccessor;
 import net.minecraft.client.Minecraft;
@@ -20,6 +21,17 @@ public abstract class ScanTarget {
     public static final ScanTarget MAIN = new Main();
 
     private static final AtomicReference<ScanTarget> SCOUT = new AtomicReference<>();
+
+    private final SuggestPace pace = new SuggestPace();
+
+    public final SuggestPace pace() {
+        return pace;
+    }
+
+    public final boolean ready() {
+        CommandDispatcher<?> tree = commands();
+        return pace.ready(ServerSoftware.beforeFlattening() || tree == null || tree.getRoot().getChildren().isEmpty());
+    }
 
     public abstract boolean live();
 

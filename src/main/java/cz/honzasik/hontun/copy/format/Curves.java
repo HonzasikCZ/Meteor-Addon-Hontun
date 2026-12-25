@@ -1,68 +1,45 @@
 package cz.honzasik.hontun.copy.format;
 
 public final class Curves {
-    public static final GradientFit.Curve MINI_MESSAGE = (from, to, n) -> {
-        int[] out = new int[n];
-        double multiplier = n == 1 ? 0.0 : 1.0 / (double) (n - 1);
-        for (int i = 0; i < n; i++) {
-            double position = (double) i * multiplier;
-            int low = (int) Math.floor(position);
-            if (low >= 1) {
-                out[i] = to;
-                continue;
-            }
-            float t = (float) ((float) position - (float) low);
-            out[i] = roundLerp(from, to, Math.min(1.0f, Math.max(0.0f, t)));
-        }
-        return out;
+    public static final GradientFit.Curve MINI_MESSAGE = (from, to, n, i) -> {
+        double position = (double) i * (n == 1 ? 0.0 : 1.0 / (double) (n - 1));
+        int low = (int) Math.floor(position);
+        if (low >= 1) return to;
+        float t = Math.min(1.0f, Math.max(0.0f, (float) position - (float) low));
+        return pack(round(red(from), red(to), t), round(green(from), green(to), t), round(blue(from), blue(to), t));
     };
 
-    public static final GradientFit.Curve DECENT = (from, to, n) -> {
-        if (n <= 1) return null;
-        int[] out = new int[n];
-        int[] a = rgb(from);
-        int[] b = rgb(to);
-        int[] step = new int[3];
-        int[] dir = new int[3];
-        for (int c = 0; c < 3; c++) {
-            step[c] = Math.abs(a[c] - b[c]) / (n - 1);
-            dir[c] = a[c] < b[c] ? 1 : -1;
-        }
-        for (int i = 0; i < n; i++) {
-            int r = a[0] + step[0] * i * dir[0];
-            int g = a[1] + step[1] * i * dir[1];
-            int bl = a[2] + step[2] * i * dir[2];
-            out[i] = pack(r, g, bl);
-        }
-        return out;
+    public static final GradientFit.Curve DECENT = (from, to, n, i) -> {
+        int steps = Math.max(1, n - 1);
+        return pack(step(red(from), red(to), steps, i), step(green(from), green(to), steps, i), step(blue(from), blue(to), steps, i));
     };
 
-    public static final GradientFit.Curve CMI = (from, to, n) -> {
-        int[] out = new int[n];
-        int[] a = rgb(from);
-        int[] b = rgb(to);
-        int length = n < 2 ? 2 : n - 1;
-        for (int i = 0; i < n; i++) {
-            double p = (double) i / (double) length;
-            double q = 1.0 - p;
-            out[i] = pack((int) (b[0] * p + a[0] * q), (int) (b[1] * p + a[1] * q), (int) (b[2] * p + a[2] * q));
-        }
-        return out;
+    public static final GradientFit.Curve CMI = (from, to, n, i) -> {
+        double p = (double) i / (double) (n < 2 ? 2 : n - 1);
+        double q = 1.0 - p;
+        return pack((int) (red(to) * p + red(from) * q), (int) (green(to) * p + green(from) * q), (int) (blue(to) * p + blue(from) * q));
     };
 
     private Curves() {}
 
-    private static int roundLerp(int a, int b, float t) {
-        int[] x = rgb(a);
-        int[] y = rgb(b);
-        int r = Math.round((float) x[0] + t * (float) (y[0] - x[0]));
-        int g = Math.round((float) x[1] + t * (float) (y[1] - x[1]));
-        int bl = Math.round((float) x[2] + t * (float) (y[2] - x[2]));
-        return pack(r, g, bl);
+    private static int round(int a, int b, float t) {
+        return Math.round((float) a + t * (float) (b - a));
     }
 
-    private static int[] rgb(int c) {
-        return new int[]{(c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF};
+    private static int step(int a, int b, int steps, int i) {
+        return a + Math.abs(a - b) / steps * i * (a < b ? 1 : -1);
+    }
+
+    private static int red(int c) {
+        return (c >> 16) & 0xFF;
+    }
+
+    private static int green(int c) {
+        return (c >> 8) & 0xFF;
+    }
+
+    private static int blue(int c) {
+        return c & 0xFF;
     }
 
     private static int pack(int r, int g, int b) {

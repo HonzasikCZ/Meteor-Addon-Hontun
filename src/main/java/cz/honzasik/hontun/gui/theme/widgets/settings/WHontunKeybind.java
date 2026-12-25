@@ -9,9 +9,6 @@ import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.utils.misc.Keybind;
 
 public class WHontunKeybind extends WKeybind implements HontunWidget {
-    public Runnable action;
-    public Runnable actionOnSet;
-
     private WHontunButton button;
 
     private final String title;
@@ -90,6 +87,7 @@ public class WHontunKeybind extends WKeybind implements HontunWidget {
         if (Modules.get().isBinding()) {
             Modules.get().setModuleToBind(null);
         }
+        if (action != null) action.run();
     }
 
     public String title() {

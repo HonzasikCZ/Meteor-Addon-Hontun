@@ -21,6 +21,7 @@
     "meteorclient.GuiThemesMixin",
     "meteorclient.MeteorWidgetMixin",
     "meteorclient.ProxiesImportScreenMixin",
+    "meteorclient.ScissorMixin",
     "meteorclient.SettingAccessor",
     "meteorclient.SettingMixin",
     "meteorclient.TabMixin",

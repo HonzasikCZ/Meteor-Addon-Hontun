@@ -63,7 +63,7 @@ public abstract class PackEntryMixin extends ObjectSelectionList.Entry<Transfera
 
     @Unique
     private static boolean dl$arrowsHidden() {
-        return DraggableLists.config().hideResourcePackArrows;
+        return DraggableLists.config().hideResourcePackArrows && DraggableLists.config().resourcePackDragging.isEnabled();
     }
 
     @Override

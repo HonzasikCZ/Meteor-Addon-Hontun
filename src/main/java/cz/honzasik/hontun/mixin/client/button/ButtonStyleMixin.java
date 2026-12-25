@@ -86,28 +86,30 @@ public abstract class ButtonStyleMixin {
                 botFill = HontunTheme.argb(0x4A, surface0);
             }
 
-            g.fillGradient(x + 1, y, x2 - 1, y2, topFill, botFill);
+            HontunShapes.Batch b = new HontunShapes.Batch(g);
+            b.gradient(x + 1, y, x2 - 1, y2, topFill, botFill);
 
-            g.fill(x, y + 1, x + 1, y2 - 1, botFill);
-            g.fill(x2 - 1, y + 1, x2, y2 - 1, botFill);
+            b.fill(x, y + 1, x + 1, y2 - 1, botFill);
+            b.fill(x2 - 1, y + 1, x2, y2 - 1, botFill);
 
-            g.fill(x + 1, y, x2 - 1, y + 1, HontunTheme.argb(hovered ? 0x70 : 0x2E, HontunTheme.overlay2()));
+            b.fill(x + 1, y, x2 - 1, y + 1, HontunTheme.argb(hovered ? 0x70 : 0x2E, HontunTheme.overlay2()));
 
-            g.fillGradient(x + 1, y2 - 2, x2 - 1, y2,
+            b.gradient(x + 1, y2 - 2, x2 - 1, y2,
                     HontunTheme.argb(active ? (hovered ? 0xFF : 0xC0) : 0x40, accent),
                     HontunTheme.argb(active ? 0xFF : 0x40, accentHi));
 
             if (hovered || selected) {
                 int bd = hovered ? HontunTheme.argb(0xE0, accentHi) : HontunTheme.argb(0xB0, accent);
-                g.fill(x + 1, y, x2 - 1, y + 1, bd);
-                g.fill(x, y + 1, x + 1, y2 - 1, bd);
-                g.fill(x2 - 1, y + 1, x2, y2 - 1, bd);
+                b.fill(x + 1, y, x2 - 1, y + 1, bd);
+                b.fill(x, y + 1, x + 1, y2 - 1, bd);
+                b.fill(x2 - 1, y + 1, x2, y2 - 1, bd);
             }
 
             if (selected) {
-                g.fillGradient(x + 2, y + 3, x + 4, y2 - 4,
+                b.gradient(x + 2, y + 3, x + 4, y2 - 4,
                         HontunTheme.argb(0xFF, accentHi), HontunTheme.argb(0xFF, accentLo));
             }
+            b.flush();
 
         ci.cancel();
     }
@@ -130,19 +132,21 @@ public abstract class ButtonStyleMixin {
                 : hovered || selected ? HontunTheme.argb(0xFF, HontunTheme.accentHi())
                 : HontunTheme.argb(0xAA, HontunTheme.accent());
 
-        g.fill(x, y, x2, y2, bg);
-        g.fill(x, y, x2, y + 1, border);
-        g.fill(x, y2 - 1, x2, y2, border);
-        g.fill(x, y, x + 1, y2, border);
-        g.fill(x2 - 1, y, x2, y2, border);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x, y, x2, y2, bg);
+        b.fill(x, y, x2, y + 1, border);
+        b.fill(x, y2 - 1, x2, y2, border);
+        b.fill(x, y, x + 1, y2, border);
+        b.fill(x2 - 1, y, x2, y2, border);
 
         if (selected && bw > 4 && bh > 4) {
             int in = HontunTheme.argb(0x90, HontunTheme.accent());
-            g.fill(x + 1, y + 1, x2 - 1, y + 2, in);
-            g.fill(x + 1, y2 - 2, x2 - 1, y2 - 1, in);
-            g.fill(x + 1, y + 2, x + 2, y2 - 2, in);
-            g.fill(x2 - 2, y + 2, x2 - 1, y2 - 2, in);
+            b.fill(x + 1, y + 1, x2 - 1, y + 2, in);
+            b.fill(x + 1, y2 - 2, x2 - 1, y2 - 1, in);
+            b.fill(x + 1, y + 2, x + 2, y2 - 2, in);
+            b.fill(x2 - 2, y + 2, x2 - 1, y2 - 2, in);
         }
+        b.flush();
     }
 
     @Unique private static final net.minecraft.resources.Identifier HONTUN$BTN_HI =
@@ -161,30 +165,39 @@ public abstract class ButtonStyleMixin {
         boolean selected = active && hontun$selected(w);
         int cut = Math.min(5, Math.min(bw, bh) / 3);
 
-        if (hovered) HontunShapes.glow(g, x, y, bw, bh, cut, HontunTheme.accent(), 2, 0x60);
-        else if (selected) HontunShapes.glow(g, x, y, bw, bh, cut, HontunTheme.accent(), 2, 0x30);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        if (hovered) HontunShapes.glow(b, x, y, bw, bh, cut, HontunTheme.accent(), 2, 0x60);
+        else if (selected) HontunShapes.glow(b, x, y, bw, bh, cut, HontunTheme.accent(), 2, 0x30);
 
-        HontunShapes.fillClipped(g, x, y, bw, bh, cut, cut, HontunTheme.argb(
+        HontunShapes.fillClipped(b, x, y, bw, bh, cut, cut, HontunTheme.argb(
                 active ? (hovered ? 0xF0 : selected ? 0xE8 : 0xD0) : 0x60,
                 hovered ? HontunTheme.surface2() : selected ? HontunTheme.surface1() : HontunTheme.surface0()));
-        HontunShapes.outlineClipped(g, x, y, bw, bh, cut, cut, HontunTheme.argb(
+        HontunShapes.outlineClipped(b, x, y, bw, bh, cut, cut, HontunTheme.argb(
                 active ? (hovered || selected ? 0xFF : 0x90) : 0x40,
                 hovered ? HontunTheme.accentHi() : selected ? HontunTheme.accent() : HontunTheme.accentLo()));
 
         if (bw > cut + 4) {
-            g.fill(x + 2, y + bh - 2, x + bw - cut - 1, y + bh - 1,
+            b.fill(x + 2, y + bh - 2, x + bw - cut - 1, y + bh - 1,
                     HontunTheme.argb(active ? (hovered || selected ? 0xFF : 0xA0) : 0x30, HontunTheme.accent()));
         }
 
-        int icon = hontun$iconFor(w.getMessage());
-        if (icon >= 0) {
+        boolean own = w instanceof cz.honzasik.hontun.gui.widget.OwnIcon;
+        int icon = own ? -1 : hontun$iconFor(w.getMessage());
+        if (own || icon >= 0) {
             int tw = Minecraft.getInstance().font.width(w.getMessage());
             int ix = x + bw / 2 - tw / 2 - HontunIcons.SIZE - 3;
+            if (own) {
+                b.flush();
+                if (ix >= x + 3) ((cz.honzasik.hontun.gui.widget.OwnIcon) w).drawIcon(g, ix, y + bh / 2 - 4, HontunTheme.argb(
+                        active ? 0xFF : 0x60, hovered ? HontunTheme.accentHi() : HontunTheme.subtext1()));
+                return;
+            }
             if (ix >= x + 3) {
-                HontunIcons.draw(g, icon, ix, y + bh / 2 - 4, HontunTheme.argb(
+                HontunIcons.draw(b, icon, ix, y + bh / 2 - 4, 1, HontunTheme.argb(
                         active ? 0xFF : 0x60, hovered ? HontunTheme.accentHi() : HontunTheme.subtext1()));
             }
         }
+        b.flush();
     }
 
     @Unique

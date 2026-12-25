@@ -1,6 +1,8 @@
 package cz.honzasik.hontun.serverlog;
 
+
 import cz.honzasik.hontun.utils.ResourcePackInfo;
+import cz.honzasik.hontun.utils.Session;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
@@ -76,6 +78,16 @@ public final class HopTracker {
         SnapshotCollector.hopStarted(now);
     }
 
+    public static void named(int hop, String name) {
+        if (log != null) log.named(hop, name);
+    }
+
+    public static void solved(int hop, LogModel.Seed seed) {
+        ServerLog to = log;
+        Hop now = last;
+        if (to != null && now != null && now.number() == hop) to.solved(hop, seed);
+    }
+
     public static void configurationStart(Connection from) {
         if (log == null || connection.get() != from || between) return;
         SnapshotCollector.sample(true);
@@ -96,6 +108,7 @@ public final class HopTracker {
     }
 
     public static void connecting() {
+        Session.connecting();
         transferAddress = null;
         transferTarget = null;
     }

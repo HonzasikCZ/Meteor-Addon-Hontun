@@ -1,22 +1,31 @@
 package cz.honzasik.hontun.gui.screen;
 
+import cz.honzasik.hontun.gui.screen.server.DeletedUndo;
+import cz.honzasik.hontun.gui.screen.server.FloatingWidget;
+import cz.honzasik.hontun.gui.screen.server.SearchKeys;
+import cz.honzasik.hontun.gui.screen.server.UndoBar;
+import cz.honzasik.hontun.gui.screen.server.UndoIcons;
 import cz.honzasik.hontun.gui.theme.style.terminal.TerminalPalette;
 import cz.honzasik.hontun.gui.widget.HontunTextBox;
 import cz.honzasik.hontun.gui.widget.ProxyCardList;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
+import cz.honzasik.hontun.mixin.meteor.undo.ProxiesAccessor;
 import cz.honzasik.hontun.utils.HontunFont;
 import cz.honzasik.hontun.utils.HontunTheme;
 import meteordevelopment.meteorclient.systems.proxies.Proxies;
 import meteordevelopment.meteorclient.systems.proxies.Proxy;
 import meteordevelopment.meteorclient.systems.proxies.ProxyType;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -30,6 +39,7 @@ public class HontunProxiesScreen extends HontunScreen {
     private double savedScroll;
     private int typeIdx = 0;
     private String status = "";
+    private boolean checking;
 
     public HontunProxiesScreen(Screen parent) {
         super(Component.literal("Proxies"), parent);
@@ -42,6 +52,7 @@ public class HontunProxiesScreen extends HontunScreen {
 
     @Override
     protected void buildContent() {
+        if (list != null) savedScroll = list.getScroll();
         int top = contentTop();
         int bottom = contentBottom();
         int paneX = contentLeft();
@@ -66,8 +77,8 @@ public class HontunProxiesScreen extends HontunScreen {
                 .bounds(paneX, y, LEFT_PANE, btnH).build());
         y += btnStep;
 
-        userField = field(paneX, y, "username (optional)", 64, userText, s -> userText = s, fieldH); y += step;
-        passField = field(paneX, y, "password (optional)", 64, passText, s -> passText = s, fieldH).masked();
+        userField = field(paneX, y, "username (optional)", 255, userText, s -> userText = s, fieldH); y += step;
+        passField = field(paneX, y, "password (optional)", 255, passText, s -> passText = s, fieldH).masked();
         y += step + (roomy ? 4 : 2);
 
         addRenderableWidget(Button.builder(Component.literal("Add proxy"), b -> addProxy())
@@ -85,6 +96,10 @@ public class HontunProxiesScreen extends HontunScreen {
         list.set(proxies);
         list.setScroll(savedScroll);
         addRenderableWidget(list);
+        UndoBar undo = new UndoBar(DeletedUndo.Kind.PROXY,
+                () -> new int[]{list.getRowLeft(), list.getBottom() - 8, list.getRowWidth()}, this::restore);
+        addRenderableWidget(undo);
+        FloatingWidget.toFront(this, undo);
 
         if (!status.isEmpty()) {
             boolean good = status.startsWith("Add") || status.startsWith("Check");
@@ -114,32 +129,67 @@ public class HontunProxiesScreen extends HontunScreen {
     }
 
     private void cycleType() {
-        if (list != null) savedScroll = list.getScroll();
         typeIdx = (typeIdx + 1) % 2;
         rebuildWidgets();
     }
 
     private void toggle(Proxy p) {
-        if (list != null) savedScroll = list.getScroll();
         boolean on = Boolean.TRUE.equals(p.enabled.get());
         Proxies.get().setEnabled(p, !on);
+        DeletedUndo.activeChanged();
         minecraft.execute(this::rebuildWidgets);
     }
 
     private void delete(Proxy p) {
-        if (list != null) savedScroll = list.getScroll();
-        Proxies.get().remove(p);
+        int index = 0;
+        for (Iterator<Proxy> it = Proxies.get().iterator(); it.hasNext(); index++) {
+            if (it.next() != p) continue;
+            it.remove();
+            Proxies.get().save();
+            String name = p.name.get();
+            DeletedUndo.removed(DeletedUndo.Kind.PROXY, name == null || name.isBlank() ? p.address.get() + ":" + p.port.get() : name,
+                    p, index, Boolean.TRUE.equals(p.enabled.get()), UndoIcons::link);
+            break;
+        }
         minecraft.execute(this::rebuildWidgets);
     }
 
+    private boolean restore() {
+        DeletedUndo.Entry e = DeletedUndo.take(DeletedUndo.Kind.PROXY);
+        if (e == null || !(e.value() instanceof Proxy p)) return false;
+        List<Proxy> all = ((ProxiesAccessor) Proxies.get()).hontun$proxies();
+        if (!all.contains(p)) {
+            if (!e.active() || !DeletedUndo.untouched() || Proxies.get().getEnabled() != null) p.enabled.set(false);
+            all.add(Math.min(e.index(), all.size()), p);
+            Proxies.get().save();
+        }
+        minecraft.execute(this::rebuildWidgets);
+        return true;
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (SearchKeys.undo(event) && !(getFocused() instanceof EditBox) && restore()) return true;
+        return super.keyPressed(event);
+    }
+
     private void checkAll() {
-        if (list != null) savedScroll = list.getScroll();
         try {
             Proxies.get().checkProxies(true);
-            status = "Checking proxies…";
+            checking = Proxies.get().refreshing;
+            status = checking ? "Checking proxies…" : "";
         } catch (Throwable t) {
             status = "Check failed";
         }
+        rebuildWidgets();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (!checking || Proxies.get().refreshing || getFocused() instanceof HontunTextBox) return;
+        checking = false;
+        status = "";
         rebuildWidgets();
     }
 
@@ -170,7 +220,6 @@ public class HontunProxiesScreen extends HontunScreen {
         if (!user.isEmpty()) b.username(user);
         if (!pass.isEmpty()) b.password(pass);
 
-        if (list != null) savedScroll = list.getScroll();
         status = Proxies.get().add(b.build()) ? "Added " + name : "Already exists";
         rebuildWidgets();
     }

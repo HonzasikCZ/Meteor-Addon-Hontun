@@ -9,6 +9,7 @@ import cz.honzasik.hontun.gui.theme.HontunWidget;
 import cz.honzasik.hontun.gui.theme.widgets.container.WHontunWindow;
 import cz.honzasik.hontun.gui.theme.widgets.settings.WHontunKeybind;
 import meteordevelopment.meteorclient.MeteorClient;
+import meteordevelopment.meteorclient.gui.GuiKeyEvents;
 import meteordevelopment.meteorclient.gui.GuiThemes;
 import meteordevelopment.meteorclient.gui.WidgetScreen;
 import meteordevelopment.meteorclient.gui.renderer.GuiRenderer;
@@ -68,6 +69,7 @@ import meteordevelopment.meteorclient.settings.StorageBlockListSetting;
 import meteordevelopment.meteorclient.settings.StringSetting;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
+import meteordevelopment.meteorclient.utils.misc.input.Input;
 import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import net.minecraft.client.input.CharacterEvent;
@@ -78,6 +80,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -154,13 +157,18 @@ public class WTermConfig extends WWidget implements HontunWidget {
     private final Module module;
     private final List<Line> lines = new ArrayList<>();
     private final Map<Setting<?>, WHontunKeybind> keybinds = new IdentityHashMap<>();
+    private final Map<Setting<?>, Boolean> matched = new IdentityHashMap<>();
 
     private int signature;
     private int cursor = -1;
     private Mode mode = Mode.NORMAL;
     private Line editLine;
     private final StringBuilder buffer = new StringBuilder();
+    private String editStart = "";
     private boolean swallowChar;
+    private boolean repeated;
+    private int startKey = InputConstants.UNKNOWN.getValue();
+    private Line pendingLine;
     private Popup popup;
     private Line dragLine;
     private int dragChannel = -1;
@@ -170,6 +178,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
     private boolean hasRun;
     private boolean runChecked;
     private double lastMouseX = -1, lastMouseY = -1;
+    private boolean hovering;
 
     public WTermConfig(Settings settings, String filter, Module module) {
         this.settings = settings;
@@ -240,8 +249,10 @@ public class WTermConfig extends WWidget implements HontunWidget {
 
     private boolean matches(Setting<?> s) {
         if (filter.isEmpty()) return true;
-        String f = filter.toLowerCase(Locale.ROOT);
-        return s.title.toLowerCase(Locale.ROOT).contains(f) || s.name.toLowerCase(Locale.ROOT).contains(f);
+        return matched.computeIfAbsent(s, k -> {
+            String f = filter.toLowerCase(Locale.ROOT);
+            return k.title.toLowerCase(Locale.ROOT).contains(f) || k.name.toLowerCase(Locale.ROOT).contains(f);
+        });
     }
 
     private int computeSignature() {
@@ -504,6 +515,15 @@ public class WTermConfig extends WWidget implements HontunWidget {
 
     @Override
     protected void onRender(GuiRenderer renderer, double mouseX, double mouseY, double delta) {
+        repeated = false;
+        if (!Input.isKeyPressed(startKey)) {
+            if (mode == Mode.INSERT) GuiKeyEvents.canUseKeys = false;
+            if (pendingLine != null && screen() != null) {
+                Line line = pendingLine;
+                pendingLine = null;
+                screen().taskAfterRender = () -> activate(line);
+            }
+        }
         if (computeSignature() != signature) rebuild();
         revealPending();
 
@@ -537,7 +557,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
         if (line.kind == Kind.FOLD) TerminalPaint.rect(x, ly, width, g.lh, current ? TerminalPalette.hl() : TerminalPalette.fold());
         else if (current) TerminalPaint.rect(x, ly, width, g.lh, TerminalPalette.hl());
 
-        String gutter = t.terminalLineNumbers.get() ? String.format(Locale.ROOT, "%4d ", index + 1) : "  ";
+        String gutter = t.terminalLineNumbers.get() ? lineNumber(index + 1) : "  ";
         TerminalPaint.text(gutter, x, ty, opaque(current ? TerminalPalette.acc : TerminalPalette.faint));
 
         switch (line.kind) {
@@ -560,6 +580,11 @@ public class WTermConfig extends WWidget implements HontunWidget {
             }
             case HEADER, SETTING -> paintKeyValue(t, g, line, current, ly, ty, x0, cc);
         }
+    }
+
+    private static String lineNumber(int n) {
+        String s = Integer.toString(n);
+        return (s.length() < 4 ? "    ".substring(s.length()) : "") + s + " ";
     }
 
     private boolean hasBar(Line line) {
@@ -668,8 +693,9 @@ public class WTermConfig extends WWidget implements HontunWidget {
         int d = Math.max(0, Math.min(2, decimals));
         String s = String.format(Locale.ROOT, "%." + d + "f", v);
         if (s.contains(".")) {
-            s = s.replaceAll("0+$", "");
-            if (s.endsWith(".")) s += "0";
+            int end = s.length();
+            while (s.charAt(end - 1) == '0') end--;
+            s = s.charAt(end - 1) == '.' ? s.substring(0, end) + "0" : s.substring(0, end);
         }
         return s;
     }
@@ -718,7 +744,10 @@ public class WTermConfig extends WWidget implements HontunWidget {
         if (mode == Mode.INSERT && editLine == line) {
             boolean quoted = s instanceof StringSetting && !(s instanceof ProvidedStringSetting);
             if (quoted) out.add(new Seg("\"", dim, TEXT));
-            out.add(new Seg(buffer.toString(), acc, TEXT));
+            String typed = buffer.toString();
+            int room = Math.max(4, avail - (quoted ? 3 : 1));
+            if (typed.length() > room) typed = typed.substring(typed.length() - room);
+            out.add(new Seg(typed, acc, TEXT));
             out.add(new Seg("", 0, CURSOR));
             if (quoted) out.add(new Seg("\"", dim, TEXT));
             return out;
@@ -780,10 +809,10 @@ public class WTermConfig extends WWidget implements HontunWidget {
             out.add(new Seg(" ]", dim, TEXT));
         }
         else if (s.get() instanceof Collection<?> collection) {
-            listSegments(out, new ArrayList<>(collection), avail);
+            listSegments(out, collection, avail);
         }
         else if (s.get() instanceof Map<?, ?> map) {
-            listSegments(out, new ArrayList<>(map.keySet()), avail);
+            listSegments(out, map.keySet(), avail);
         }
         else {
             out.add(new Seg(trunc(vectorText(s.get()), Math.max(4, avail)), acc, TEXT));
@@ -823,7 +852,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
         return s.isEmpty() ? o.getClass().getSimpleName().toLowerCase(Locale.ROOT) : s.toLowerCase(Locale.ROOT);
     }
 
-    private void listSegments(List<Seg> out, List<?> items, int avail) {
+    private void listSegments(List<Seg> out, Collection<?> items, int avail) {
         int acc = TerminalPalette.acc, dim = TerminalPalette.dim;
         if (items.isEmpty()) {
             out.add(new Seg("[]", dim, TEXT));
@@ -833,8 +862,9 @@ public class WTermConfig extends WWidget implements HontunWidget {
         out.add(new Seg("[", dim, TEXT));
         int used = 1;
         int i = 0;
+        Iterator<?> it = items.iterator();
         for (; i < items.size(); i++) {
-            String name = shortName(items.get(i)).replace(' ', '_');
+            String name = shortName(it.next()).replace(' ', '_');
             int add = (i > 0 ? 2 : 0) + name.length();
             int rest = items.size() - i - 1;
             int tail = rest > 0 ? (" .. +" + rest).length() : 0;
@@ -858,6 +888,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
     public void onMouseMoved(double mouseX, double mouseY, double lastMouseX, double lastMouseY) {
         this.lastMouseX = mouseX;
         this.lastMouseY = mouseY;
+        if (width > 0 && (mouseX != lastMouseX || mouseY != lastMouseY)) hovering = true;
 
         if (dragLine != null) {
             dragBar(mouseX);
@@ -873,7 +904,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
             return;
         }
 
-        if (mode != Mode.NORMAL || capturing()) return;
+        if (!hovering || mode != Mode.NORMAL || capturing()) return;
 
         int i = lineAt(mouseX, mouseY);
         if (i >= 0 && lines.get(i).keyable() && i != cursor) setCursor(i, false);
@@ -909,7 +940,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
 
         int i = lineAt(mx, my);
 
-        if (mode == Mode.INSERT && (i < 0 || lines.get(i) != editLine)) commitEdit();
+        if (mode == Mode.INSERT && (i < 0 || lines.get(i) != editLine || button == InputConstants.MOUSE_BUTTON_RIGHT)) commitEdit();
         if (i < 0) return false;
 
         Line line = lines.get(i);
@@ -962,6 +993,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
 
     @Override
     public boolean onMouseScrolled(double amount) {
+        hovering = true;
         if (popup != null) return true;
 
         WView view = getView();
@@ -1042,12 +1074,16 @@ public class WTermConfig extends WWidget implements HontunWidget {
 
     @Override
     public boolean onKeyPressed(KeyEvent input) {
-        return key(input, false);
+        boolean repeat = repeated;
+        repeated = false;
+        hovering = false;
+        return key(input, repeat);
     }
 
     @Override
     public boolean onKeyRepeated(KeyEvent input) {
-        return key(input, true);
+        repeated = true;
+        return false;
     }
 
     private boolean key(KeyEvent input, boolean repeat) {
@@ -1081,7 +1117,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
                 mode = Mode.NORMAL;
                 editLine = null;
             }
-            else if (k == InputConstants.KEY_RETURN || k == InputConstants.KEY_NUMPADENTER || k == InputConstants.KEY_TAB) commitEdit();
+            else if (!repeat && (k == InputConstants.KEY_RETURN || k == InputConstants.KEY_NUMPADENTER || k == InputConstants.KEY_TAB)) commitEdit();
             else if (k == InputConstants.KEY_BACKSPACE && !buffer.isEmpty()) buffer.setLength(buffer.length() - 1);
             return true;
         }
@@ -1095,11 +1131,11 @@ public class WTermConfig extends WWidget implements HontunWidget {
             return true;
         }
         if (k == InputConstants.KEY_LEFT || k == InputConstants.KEY_H) {
-            adjust(-1);
+            if (!repeat || repeatable()) adjust(-1);
             return true;
         }
         if (k == InputConstants.KEY_RIGHT || k == InputConstants.KEY_L) {
-            adjust(1);
+            if (!repeat || repeatable()) adjust(1);
             return true;
         }
 
@@ -1108,7 +1144,10 @@ public class WTermConfig extends WWidget implements HontunWidget {
         if (k == InputConstants.KEY_RETURN || k == InputConstants.KEY_NUMPADENTER || k == InputConstants.KEY_SPACE) {
             if (cursor >= 0 && cursor < lines.size()) {
                 swallowChar = k == InputConstants.KEY_SPACE;
-                activate(lines.get(cursor));
+                startKey = k;
+                Line line = lines.get(cursor);
+                if (waitsForRelease(line)) pendingLine = line;
+                else activate(line);
             }
             return true;
         }
@@ -1146,12 +1185,24 @@ public class WTermConfig extends WWidget implements HontunWidget {
         Setting<?> s = editLine.setting;
         boolean numeric = s instanceof IntSetting || s instanceof DoubleSetting;
         if (numeric && !(Character.isDigit(cp) || cp == '.' || cp == '-')) return true;
-        if (buffer.length() >= 48) return true;
+        if (numeric && buffer.length() >= 48) return true;
         if (s == t().terminalPrompt && buffer.length() >= 3) return true;
         if (s instanceof StringSetting str && str.filter != null && !str.filter.filter(buffer.toString(), (char) cp)) return true;
 
         buffer.appendCodePoint(cp);
         return true;
+    }
+
+    private boolean repeatable() {
+        if (cursor < 0 || cursor >= lines.size()) return false;
+        Setting<?> s = lines.get(cursor).setting;
+        return s != null && !(s instanceof BoolSetting);
+    }
+
+    private static boolean waitsForRelease(Line line) {
+        Setting<?> s = line.setting;
+        if (s == null) return line.header == Header.BIND;
+        return !(s instanceof BoolSetting || s instanceof IntSetting || s instanceof DoubleSetting || s instanceof EnumSetting<?> || s instanceof StringSetting || s instanceof ColorSetting);
     }
 
     private void move(int dir) {
@@ -1311,6 +1362,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
         editLine = line;
         buffer.setLength(0);
         buffer.append(text == null ? "" : text);
+        editStart = buffer.toString();
     }
 
     private void commitEdit() {
@@ -1323,6 +1375,7 @@ public class WTermConfig extends WWidget implements HontunWidget {
         String text = buffer.toString();
 
         if (s instanceof IntSetting || s instanceof DoubleSetting) {
+            if (text.equals(editStart)) return;
             try {
                 applyNumber(line, Double.parseDouble(text.trim()));
             } catch (NumberFormatException ignored) {

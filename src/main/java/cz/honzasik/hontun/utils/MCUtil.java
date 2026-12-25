@@ -59,6 +59,25 @@ public class MCUtil {
         handler.send(packet);
     }
 
+    public static void sendCustomPayload(Connection conn, Identifier channel, byte[] data) {
+        if (conn == null) return;
+        ServerboundCustomPayloadPacket packet = new ServerboundCustomPayloadPacket(new HontunPayload(channel, data));
+        try {
+            Channel ch = ((ConnectionChannelAccessor) (Object) conn).hontun$getChannel();
+            if (ch != null && ch.isActive()) {
+                ch.writeAndFlush(packet);
+                return;
+            }
+        } catch (Throwable t) {
+            Hontun.LOG.warn("[ChannelSender] config channel write failed", t);
+        }
+        try {
+            conn.send(packet);
+        } catch (Throwable t) {
+            Hontun.LOG.warn("[ChannelSender] config send failed", t);
+        }
+    }
+
     public static boolean notCreative() {
         return MC.player != null && !MC.player.getAbilities().instabuild;
     }

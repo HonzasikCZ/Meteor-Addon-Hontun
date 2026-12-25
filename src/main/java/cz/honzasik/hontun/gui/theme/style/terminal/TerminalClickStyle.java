@@ -77,6 +77,7 @@ public class TerminalClickStyle extends ClickStyle {
     static final String HOME = "  ~/.hontun/";
 
     private static final String[] MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    private boolean folding;
 
     @Override
     public HontunTheme.UiMode id() {
@@ -610,6 +611,14 @@ public class TerminalClickStyle extends ClickStyle {
         double tw = chars * g.cw;
         double minX = dx0 + 3 * d + 2 * gap + g.cw;
         double tx = Math.max(minX, Math.round(hx + (ww - tw) / 2));
+        if (category != null) {
+            int[] n = tt.counts();
+            double end = hx + ww - (3 + String.valueOf(n[0]).length() + String.valueOf(n[1]).length()) * g.cw;
+            if (tx + tw > end + g.cw) {
+                name = WTermConfig.trunc(name, Math.max(3, (int) Math.floor((end - minX) / g.cw) - prefix.length()));
+                tx = Math.max(minX, end - (prefix.length() + name.length()) * g.cw);
+            }
+        }
         double ty = g.ty(hy, hh);
 
         TerminalPaint.text(prefix, tx, ty, opaque(TerminalPalette.dim));
@@ -733,8 +742,11 @@ public class TerminalClickStyle extends ClickStyle {
         double x0 = Math.max(g.px(16), Math.round((screenW - total) / 2));
 
         double[] colY = new double[k];
+        double[] colEnd = new double[k];
         java.util.Arrays.fill(colY, top);
+        java.util.Arrays.fill(colEnd, top);
         int placed = 0;
+        folding = false;
 
         for (Cell<?> cell : cells) {
             WWidget widget = cell.widget();
@@ -751,7 +763,7 @@ public class TerminalClickStyle extends ClickStyle {
                 int col = placed;
                 if (placed >= k) {
                     col = 0;
-                    for (int i = 1; i < k; i++) if (colY[i] < colY[col]) col = i;
+                    for (int i = 1; i < k; i++) if (colEnd[i] < colEnd[col]) col = i;
                 }
                 placed++;
 
@@ -759,8 +771,15 @@ public class TerminalClickStyle extends ClickStyle {
                 y = colY[col];
                 fitWindow(g, widget, bottom - y);
 
-                double visible = widget instanceof WHontunWindow hw && !hw.isExpanded() ? hw.headerWidget().height : widget.height;
+                double visible = widget.height, settled = widget.height;
+                if (widget instanceof WHontunWindow hw) {
+                    double head = hw.headerWidget().height;
+                    visible = head + (widget.height - head) * Math.max(0, Math.min(1, hw.expandProgress()));
+                    if (!hw.isExpanded()) settled = head;
+                    folding |= hw.expandAnimating();
+                }
                 colY[col] += visible + gap;
+                colEnd[col] += settled + gap;
             }
 
             cell.x = x;
@@ -786,6 +805,11 @@ public class TerminalClickStyle extends ClickStyle {
 
     @Override
     public void paintWindowBack(WHontunWindow w, GuiRenderer renderer, double mouseX, double mouseY) {
+        if (folding && w.id != null) {
+            folding = false;
+            w.invalidate();
+        }
+
         HontunGuiTheme t = w.theme();
         TerminalGrid g = TerminalGrid.of(t);
 
@@ -855,6 +879,19 @@ public class TerminalClickStyle extends ClickStyle {
     @Override
     public double scrollbarWidth(HontunGuiTheme t) {
         return TerminalGrid.of(t).px(2);
+    }
+
+    @Override
+    public void scrollbarThumb(WHontunView v, double[] out) {
+        TerminalGrid g = TerminalGrid.of(v.theme());
+        double bar = v.barHeight();
+        double h = Math.max(g.px(16), bar);
+        double range = v.height - bar;
+        double frac = range > 0 ? Math.max(0, Math.min(1, (v.barY() - v.y) / range)) : 0;
+        out[0] = v.x + v.width - 2 * g.px(2);
+        out[1] = v.y + (v.height - h) * frac;
+        out[2] = 2 * g.px(2);
+        out[3] = h;
     }
 
     @Override

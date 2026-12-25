@@ -3,6 +3,7 @@ package cz.honzasik.hontun.modules;
 import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.gui.screen.ActiveLabel;
 import cz.honzasik.hontun.utils.MCUtil;
+import cz.honzasik.hontun.utils.SenderReplies;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.gui.GuiTheme;
@@ -61,7 +62,7 @@ public class ChannelSender extends Module implements ActiveLabel {
 
     private final Setting<String> data = sgData.add(new StringSetting.Builder()
         .name("Data")
-        .description("Payload. Utf8: raw text. Hex: hex bytes like 00 03 E8. Int32: 4 big-endian bytes. WriteUtf: JSON array [str/bool/int]. Cory: JSON [className, ...fields], builds a MessagePack cory packet. {self} = your username.")
+        .description("Payload. Utf8: raw text. Hex: hex bytes like 00 03 E8. Int32: 4 big-endian bytes. WriteUtf: JSON array [str/bool/int]. Cory: JSON [className, ...fields], builds a MessagePack cory packet. {self} = your username, {uuid} = random UUID.")
         .defaultValue("{\"message\":\"text\"}")
         .build()
     );
@@ -88,7 +89,7 @@ public class ChannelSender extends Module implements ActiveLabel {
     private int timer;
 
     public ChannelSender() {
-        super(Hontun.CATEGORY, "Channel Sender", "Sends custom payloads to custom channels. Send fires the payload now, Auto send keeps firing it every interval.");
+        super(Hontun.CATEGORY, "Channel Sender", "Sends your own payload to any plugin channel, once or on repeat.");
     }
 
     @Override
@@ -99,14 +100,14 @@ public class ChannelSender extends Module implements ActiveLabel {
     @Override
     public WWidget getWidget(GuiTheme theme) {
         WButton send = theme.button("Send");
-        send.action = () -> send(true);
+        send.action = () -> send(true, true);
         return send;
     }
 
     @Override
     public void onActivate() {
         timer = 0;
-        if (!send(false)) {
+        if (!send(false, true)) {
             toggle();
             return;
         }
@@ -117,7 +118,7 @@ public class ChannelSender extends Module implements ActiveLabel {
     private void onTick(TickEvent.Post event) {
         if (++timer < interval.get()) return;
         timer = 0;
-        if (!send(false)) toggle();
+        if (!send(false, false)) toggle();
     }
 
     @EventHandler
@@ -136,7 +137,7 @@ public class ChannelSender extends Module implements ActiveLabel {
         if (preset.data != null) data.set(preset.data);
     }
 
-    private boolean send(boolean report) {
+    private boolean send(boolean report, boolean watch) {
         if (MCUtil.getPlayNetHandler() == null) {
             error("Not connected to server");
             return false;
@@ -165,11 +166,13 @@ public class ChannelSender extends Module implements ActiveLabel {
 
         int packets = count.get();
         int sent = 0;
+        if (watch) SenderReplies.watch(channel.toString());
         try {
             for (; sent < packets; sent++) {
                 MCUtil.sendCustomPayload(channel, bytes);
             }
         } catch (Exception e) {
+            if (watch) SenderReplies.clear();
             error("Sending failed after %d packet(s): %s", sent, e.getMessage());
             return false;
         }
@@ -239,10 +242,10 @@ public class ChannelSender extends Module implements ActiveLabel {
                         } else if (p.isNumber()) {
                             dos.writeInt(p.getAsInt());
                         } else {
-                            dos.writeUTF(p.getAsString());
+                            dos.writeUTF(resolvePlaceholders(p.getAsString()));
                         }
                     } else {
-                        dos.writeUTF(el.getAsString());
+                        dos.writeUTF(resolvePlaceholders(el.getAsString()));
                     }
                 }
                 return baos.toByteArray();
@@ -265,9 +268,7 @@ public class ChannelSender extends Module implements ActiveLabel {
                         } else if (p.isNumber()) {
                             mpInt64(inner, p.getAsLong());
                         } else {
-                            String s = p.getAsString();
-                            if ("{self}".equals(s)) s = mc.player.getGameProfile().name();
-                            mpStr(inner, s);
+                            mpStr(inner, resolvePlaceholders(p.getAsString()));
                         }
                     }
                 }
@@ -280,8 +281,14 @@ public class ChannelSender extends Module implements ActiveLabel {
                 return out.toByteArray();
             }
             default:
-                return raw.getBytes(StandardCharsets.UTF_8);
+                return resolvePlaceholders(raw).getBytes(StandardCharsets.UTF_8);
         }
+    }
+
+    private String resolvePlaceholders(String s) {
+        if (s.contains("{self}")) s = s.replace("{self}", mc.player.getGameProfile().name());
+        if (s.contains("{uuid}")) s = s.replace("{uuid}", UUID.randomUUID().toString());
+        return s;
     }
 
     private static void mpStr(ByteArrayOutputStream out, String s) {

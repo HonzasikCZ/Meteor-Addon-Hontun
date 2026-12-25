@@ -3,6 +3,7 @@ package cz.honzasik.hontun.copy;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -88,7 +89,7 @@ public final class Yaml {
     }
 
     private static boolean reserved(String s) {
-        return switch (s.toLowerCase()) {
+        return switch (s.toLowerCase(Locale.ROOT)) {
             case "true", "false", "yes", "no", "on", "off", "null", "y", "n", "~" -> true;
             default -> false;
         };

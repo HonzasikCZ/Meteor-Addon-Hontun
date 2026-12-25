@@ -14,20 +14,37 @@ import cz.honzasik.hontun.commands.Reconnect;
 import cz.honzasik.hontun.commands.SlotIdCommand;
 import cz.honzasik.hontun.commands.SoftwareProbe;
 import cz.honzasik.hontun.commands.ToggleTab;
+import cz.honzasik.hontun.copy.item.ItemChest;
+import cz.honzasik.hontun.copy.item.ItemCopy;
 import cz.honzasik.hontun.modules.AnticheatDetect;
 import cz.honzasik.hontun.modules.CaptchaSolver;
 import cz.honzasik.hontun.modules.AntiExploit;
-import cz.honzasik.hontun.modules.BypassESP;
+import cz.honzasik.hontun.modules.BESP;
+import cz.honzasik.hontun.modules.BFreeCam;
+import cz.honzasik.hontun.modules.BXray;
 import cz.honzasik.hontun.modules.DeathFreecam;
 import cz.honzasik.hontun.modules.ChannelFetcher;
 import cz.honzasik.hontun.modules.ChannelSender;
 import cz.honzasik.hontun.modules.FreeInteract;
 import cz.honzasik.hontun.modules.GamemodeNotify;
+import cz.honzasik.hontun.modules.ItemData;
 import cz.honzasik.hontun.gui.api.render.RoundedRect;
+import cz.honzasik.hontun.gui.disconnect.ComeBack;
+import cz.honzasik.hontun.gui.hud.BotsHud;
+import cz.honzasik.hontun.gui.hud.InfoBarHud;
+import cz.honzasik.hontun.gui.hud.Overlays;
+import cz.honzasik.hontun.utils.ActivityWatch;
+import cz.honzasik.hontun.utils.PackSeen;
+import cz.honzasik.hontun.utils.HontunStarscript;
 import cz.honzasik.hontun.gui.tabs.HontunTab;
 import cz.honzasik.hontun.gui.theme.HontunGuiTheme;
 import cz.honzasik.hontun.serverlog.SnapshotCollector;
 import cz.honzasik.hontun.gui.render.HontunRenderer;
+import cz.honzasik.hontun.seed.SeedCollector;
+import cz.honzasik.hontun.utils.HontunUpdate;
+import cz.honzasik.hontun.utils.MobSeen;
+import cz.honzasik.hontun.utils.ScanTarget;
+import cz.honzasik.hontun.utils.TrafficMeter;
 import com.mojang.logging.LogUtils;
 import meteordevelopment.meteorclient.MeteorClient;
 import meteordevelopment.meteorclient.addons.GithubRepo;
@@ -49,6 +66,7 @@ public class Hontun extends MeteorAddon {
     @Override
     public void onInitialize() {
         ADDON = this;
+        HontunUpdate.start();
         addCommands();
         addModules();
 
@@ -56,11 +74,24 @@ public class Hontun extends MeteorAddon {
         MeteorClient.EVENT_BUS.subscribe(AnticheatDetect.COLLECTOR);
         PluginScanner.INSTANCE.onFinish(AnticheatDetect.COLLECTOR::onPluginScan);
 
+        MeteorClient.EVENT_BUS.subscribe(ScanTarget.MAIN.pace());
         MeteorClient.EVENT_BUS.subscribe(PluginScanner.INSTANCE);
         MeteorClient.EVENT_BUS.subscribe(PlayerRoster.INSTANCE);
         MeteorClient.EVENT_BUS.subscribe(SoftwareProbe.INSTANCE);
+        MeteorClient.EVENT_BUS.subscribe(SeedCollector.INSTANCE);
+        MeteorClient.EVENT_BUS.subscribe(ActivityWatch.INSTANCE);
+        MeteorClient.EVENT_BUS.subscribe(TrafficMeter.INSTANCE);
+        MeteorClient.EVENT_BUS.subscribe(PackSeen.INSTANCE);
+        MeteorClient.EVENT_BUS.subscribe(MobSeen.INSTANCE);
         SnapshotCollector.init();
+        Overlays.init();
+        ComeBack.init();
+        InfoBarHud.init();
+        BotsHud.init();
+        HontunStarscript.init();
         AuthAutomator.install();
+        ItemChest.init();
+        ItemCopy.init();
 
         THEME = new HontunGuiTheme();
         GuiThemes.add(THEME);
@@ -84,7 +115,7 @@ public class Hontun extends MeteorAddon {
 
     @Override
     public String getWebsite() {
-        return "https://github.com/HonzasikCZ/Meteor-Addon-Hontun";
+        return "https://hontun.xyz";
     }
 
     private void addCommands() {
@@ -110,8 +141,11 @@ public class Hontun extends MeteorAddon {
         modules.add(new FreeInteract());
         modules.add(new GamemodeNotify());
         modules.add(new CaptchaSolver());
-        modules.add(new BypassESP());
+        modules.add(new BESP());
+        modules.add(new BFreeCam());
+        modules.add(new BXray());
         modules.add(new DeathFreecam());
+        modules.add(new ItemData());
     }
 
     @Override
@@ -126,6 +160,6 @@ public class Hontun extends MeteorAddon {
 
     @Override
     public GithubRepo getRepo() {
-        return new GithubRepo("HonzasikCZ", "Hontun");
+        return new GithubRepo("HonzasikCZ", "Meteor-Addon-Hontun");
     }
 }

@@ -2,6 +2,7 @@ package cz.honzasik.hontun.utils;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import cz.honzasik.hontun.serverlog.DnsLookup;
 import net.minecraft.client.multiplayer.resolver.ResolvedServerAddress;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.multiplayer.resolver.ServerNameResolver;
@@ -98,7 +99,7 @@ public final class HontunGeo {
     private static void lookup(String key) {
         String result = "";
         String ip = resolve(key);
-        if (ip != null) try {
+        if (ip != null && !DnsLookup.local(ip)) try {
             HttpRequest req = HttpRequest.newBuilder(
                     URI.create("https://ipwho.is/" + ip + "?fields=country_code,success,connection"))
                     .timeout(Duration.ofSeconds(8))

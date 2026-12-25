@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.gui.screen.server;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.multiplayer.ServerData;
 
 public interface ServerSearchList {
     void hontun$refilter(boolean toTop);
@@ -18,4 +19,10 @@ public interface ServerSearchList {
     void hontun$pingAll(GuiGraphicsExtractor g, float partialTick);
 
     boolean hontun$swapVisible(int from, int to);
+
+    boolean hontun$reveal(ServerData data);
+
+    void hontun$footer(int height);
+
+    int hontun$loadingData();
 }

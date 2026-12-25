@@ -43,7 +43,9 @@ public final class AnticheatProbe {
         msg.append(HontunChat.light("\nChannels: ")).append(list(v.channels()));
         List<Integer> ids = v.pings();
         msg.append(HontunChat.light("\nPings (" + ids.size() + "): ")).append(ids.isEmpty() ? HontunChat.light("none") : HontunChat.value(join(ids, false)));
+        if (v.skipped() != null) msg.append(HontunChat.punct(" (" + v.skipped() + ")"));
         msg.append(HontunChat.light("\nSteps: ")).append(ids.size() < 2 ? HontunChat.light("none") : HontunChat.value(join(steps(ids), true)));
+        if (!v.keepAlives().isEmpty()) msg.append(HontunChat.light("\nKeep-alives (" + v.keepAlives().size() + "): ")).append(HontunChat.value(join(v.keepAlives(), false)));
         msg.append(HontunChat.light("\nFingerprint: ")).append(v.guess() == null ? HontunChat.light("none") : HontunChat.value(v.guess()))
             .append(HontunChat.punct(" (")).append(HontunChat.light(v.check())).append(HontunChat.punct(")"));
         msg.append(HontunChat.light("\nSetbacks: ")).append(v.setbacks() == null ? HontunChat.light("none") : HontunChat.value(v.setbacks()));

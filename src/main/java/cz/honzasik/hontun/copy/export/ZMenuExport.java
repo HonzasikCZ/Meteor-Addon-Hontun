@@ -5,7 +5,7 @@ import com.google.gson.JsonObject;
 import cz.honzasik.hontun.copy.Names;
 import cz.honzasik.hontun.copy.Notes;
 import cz.honzasik.hontun.copy.Output;
-import cz.honzasik.hontun.copy.StyledText;
+import cz.honzasik.hontun.copy.SoundLog;
 import cz.honzasik.hontun.copy.Target;
 import cz.honzasik.hontun.copy.Yaml;
 import cz.honzasik.hontun.copy.capture.MenuItemInfo;
@@ -17,6 +17,7 @@ import net.minecraft.network.chat.Component;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -25,27 +26,75 @@ public final class ZMenuExport {
 
     private ZMenuExport() {}
 
-    public static Output export(List<MenuSnapshot> menus, MenuSnapshot focus) {
+    public static Output export(List<MenuSnapshot> menus, List<MenuSnapshot> focus) {
         Output out = new Output(Target.ZMENU);
-        Names files = new Names();
-        for (MenuSnapshot m : menus) {
-            String name = files.next(m.title().plain(), "menu");
-            Notes notes = m == focus ? out.notes : new Notes();
-            out.files.put("zMenu/inventories/" + name + ".yml", Yaml.write(menu(m, notes)));
-            if (m == focus) notes.add("Open it with /zm open " + name + ", or add a command for it in zMenu/commands");
+        List<String> files = Names.menus(menus);
+        Map<String, String> names = MenuGroups.names(menus, files);
+        for (int i = 0; i < menus.size(); i++) {
+            MenuSnapshot m = menus.get(i);
+            String name = files.get(i);
+            Notes notes = MenuGroups.among(focus, m) ? out.notes : new Notes();
+            out.files.put("zMenu/inventories/" + name + ".yml", Yaml.write(menu(m, names, notes)));
+            if (m == focus.getFirst()) notes.add("Open it with /zm open " + name + ", or add a command for it in zMenu/commands");
         }
         return out;
     }
 
-    private static Map<String, Object> menu(MenuSnapshot m, Notes notes) {
+    private static Map<String, Object> menu(MenuSnapshot m, Map<String, String> names, Notes notes) {
         Map<String, Object> root = Yaml.map();
         root.put("name", ZMenuWriter.title(m.title(), notes));
         if (m.chest()) root.put("size", m.size());
         else root.put("type", new Yaml.Raw(m.type()));
+        if (!m.sounds().isEmpty()) {
+            List<Object> open = new ArrayList<>();
+            for (MenuSnapshot.Sound s : m.sounds()) open.add(sound(s));
+            root.put("open-actions", open);
+            notes.add("The sound it opened with is in open-actions");
+        }
         Map<String, Object> items = Yaml.map();
-        for (MenuGroups.Group g : MenuGroups.of(m)) items.put(g.key(), button(g.item(), g.slots(), notes));
+        for (MenuGroups.Group g : MenuGroups.of(m)) {
+            Map<String, Object> button = button(g.item(), g.slots(), notes);
+            links(button, MenuGroups.targets(g.links(), names));
+            items.put(g.key(), button);
+        }
         root.put("items", items);
         return root;
+    }
+
+    private static Map<String, Object> sound(MenuSnapshot.Sound s) {
+        Map<String, Object> m = Yaml.map();
+        String name = SoundLog.bukkit(s.id());
+        m.put("type", "sound");
+        m.put("sound", name == null ? s.id() : new Yaml.Raw(name));
+        m.put("volume", new Yaml.Raw(SoundLog.number(s.volume())));
+        m.put("pitch", new Yaml.Raw(SoundLog.number(s.pitch())));
+        String category = switch (s.source()) {
+            case "master", "ui" -> null;
+            case "block", "player", "record" -> s.source() + "s";
+            default -> s.source();
+        };
+        if (category != null) m.put("category", new Yaml.Raw(category.toUpperCase(Locale.ROOT)));
+        return m;
+    }
+
+    private static void links(Map<String, Object> button, Map<String, String> targets) {
+        if (targets.isEmpty()) return;
+        if (new LinkedHashSet<>(targets.values()).size() == 1) {
+            button.put("type", new Yaml.Raw("INVENTORY"));
+            button.put("inventory", targets.values().iterator().next());
+            return;
+        }
+        Map<String, Object> clicks = Yaml.map();
+        targets.forEach((click, name) -> {
+            Map<String, Object> open = Yaml.map();
+            open.put("type", "inventory");
+            open.put("inventory", name);
+            Map<String, Object> one = Yaml.map();
+            one.put("clicks", new ArrayList<Object>(List.of(new Yaml.Raw(click.toUpperCase(Locale.ROOT)))));
+            one.put("success", new ArrayList<Object>(List.of(open)));
+            clicks.put(click, one);
+        });
+        button.put("click-requirement", clicks);
     }
 
     private static Map<String, Object> button(MenuItemInfo it, List<Integer> slots, Notes notes) {

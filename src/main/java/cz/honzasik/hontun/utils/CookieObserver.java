@@ -39,13 +39,13 @@ public final class CookieObserver {
 
     private CookieObserver() {}
 
-    public record View(String key, boolean stored, boolean requested, int size, String hex) {}
+    public record View(String key, boolean stored, boolean requested, int size, String hex, String decoded, String plugin, boolean login) {}
 
     public static java.util.List<View> list() {
         java.util.List<View> out = new java.util.ArrayList<>();
         for (Map.Entry<String, Entry> me : COOKIES.entrySet()) {
             Entry e = me.getValue();
-            out.add(new View(me.getKey(), e.stored, e.requested, e.size, e.hex));
+            out.add(new View(me.getKey(), e.stored, e.requested, e.size, e.hex, e.decoded, e.plugin, e.login));
         }
         out.sort(java.util.Comparator.comparing(View::key));
         return out;
@@ -60,6 +60,9 @@ public final class CookieObserver {
         volatile boolean requested;
         volatile int size;
         volatile String hex;
+        volatile String decoded;
+        volatile String plugin;
+        volatile boolean login;
         final long first = System.currentTimeMillis();
         volatile long last = System.currentTimeMillis();
     }
@@ -73,6 +76,10 @@ public final class CookieObserver {
         }
         clear();
         open(address);
+    }
+
+    public static void transferEnded() {
+        transferring = false;
     }
 
     public static void observe(Object packet, Connection from) {
@@ -95,19 +102,41 @@ public final class CookieObserver {
         if (server == null) open("direct");
         if (key.length() > MAX_KEY) key = Oversize.cut("cookie key", key) + key.substring(0, MAX_KEY);
         Entry e = COOKIES.get(key);
+        activity(key, payload, store, e);
         if (e == null) {
             if (COOKIES.size() >= MAX_COOKIES) return;
             e = COOKIES.computeIfAbsent(key, k -> new Entry());
+        }
+        String ns = key.substring(0, Math.max(0, key.indexOf(':')));
+        boolean login = !store && ChannelOrigin.phase() == ChannelOrigin.Phase.LOGIN;
+        if (login) {
+            e.login = true;
+            ProxySigns.loginCookie(key);
+        }
+        String plugin = ChannelPlugins.pluginNamespace(ns) ? ChannelPlugins.known(ns) : null;
+        if (plugin != null) {
+            e.plugin = plugin;
+            PluginClues.add(plugin, PluginClues.Source.COOKIE, (e.login ? "cookie " + key + ", asked for during login" : "cookie " + key), false, e.login);
         }
         e.last = System.currentTimeMillis();
         if (store) {
             e.stored = true;
             e.size = payload == null ? 0 : payload.length;
             e.hex = payload == null ? "" : hex(payload);
+            e.decoded = payload == null ? null : ChannelPayloads.decode(payload);
         } else {
             e.requested = true;
         }
         DIRTY.set(true);
+    }
+
+    private static void activity(String key, byte[] payload, boolean store, Entry known) {
+        boolean blocking = hspooferBlocking();
+        if (store) {
+            ActivityLog.add(ActivityLog.Kind.COOKIE, "Stored a cookie", key + ", " + (payload == null ? 0 : payload.length) + " B", blocking ? "blocked" : "", ActivityLog.Tone.NORMAL);
+        } else {
+            ActivityLog.add(ActivityLog.Kind.COOKIE, "Asked for a cookie", key, !blocking && known != null && known.stored ? "sent back" : "", ActivityLog.Tone.NORMAL);
+        }
     }
 
     private static String hex(byte[] bytes) {
@@ -171,7 +200,9 @@ public final class CookieObserver {
         try {
             Files.createDirectories(f.getParent());
             Files.writeString(f, sb.toString(), StandardCharsets.UTF_8);
-        } catch (IOException ignored) {}
+        } catch (IOException e) {
+            DIRTY.set(true);
+        }
     }
 
     private static String clock(long millis) {

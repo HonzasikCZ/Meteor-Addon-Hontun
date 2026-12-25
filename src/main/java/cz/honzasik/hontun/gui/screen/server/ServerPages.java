@@ -7,20 +7,47 @@ import com.mojang.authlib.properties.Property;
 import cz.honzasik.hontun.commands.PlayerRoster;
 import cz.honzasik.hontun.commands.PluginScanner;
 import cz.honzasik.hontun.gui.widget.HontunCards;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
 import cz.honzasik.hontun.mixin.network.custompayload.ClientListenerConnectionAccessor;
 import cz.honzasik.hontun.modules.AnticheatDetect;
 import cz.honzasik.hontun.modules.ChannelFetcher;
+import cz.honzasik.hontun.seed.Defenses;
+import cz.honzasik.hontun.seed.SeedInfo;
+import cz.honzasik.hontun.seed.SeedMemory;
+import cz.honzasik.hontun.seed.SeedSolver;
+import cz.honzasik.hontun.serverlog.Changes;
+import cz.honzasik.hontun.serverlog.HopTracker;
+import cz.honzasik.hontun.serverlog.LogModel;
+import cz.honzasik.hontun.utils.ActivityLog;
+import cz.honzasik.hontun.utils.ChannelOrigin;
 import cz.honzasik.hontun.utils.ChannelPayloads;
+import cz.honzasik.hontun.utils.MCUtil;
+import cz.honzasik.hontun.utils.ChannelPlugins;
+import cz.honzasik.hontun.utils.ChannelReader;
+import cz.honzasik.hontun.utils.ChatWatch;
 import cz.honzasik.hontun.utils.CookieObserver;
 import cz.honzasik.hontun.utils.HontunTheme;
+import cz.honzasik.hontun.utils.NetworkServers;
+import cz.honzasik.hontun.utils.OtherNamespaces;
 import cz.honzasik.hontun.utils.Oversize;
+import cz.honzasik.hontun.utils.PluginClues;
+import cz.honzasik.hontun.utils.PluginFinds;
+import cz.honzasik.hontun.utils.PluginNames;
+import cz.honzasik.hontun.utils.ProxySigns;
 import cz.honzasik.hontun.utils.RealVersion;
+import cz.honzasik.hontun.utils.PackScan;
+import cz.honzasik.hontun.utils.PackWords;
 import cz.honzasik.hontun.utils.ResourcePackInfo;
 import cz.honzasik.hontun.utils.ServerQuery;
 import cz.honzasik.hontun.utils.ServerSoftware;
+import cz.honzasik.hontun.utils.TrafficMeter;
 import cz.honzasik.hontun.utils.VersionKeeper;
+import cz.honzasik.hontun.utils.Coordspoof;
+import cz.honzasik.hontun.utils.VoiceRoster;
+import cz.honzasik.hontun.utils.WorldIds;
 import cz.honzasik.hontun.utils.WorldInfo;
+import cz.honzasik.hontun.utils.WorldNames;
 import meteordevelopment.meteorclient.utils.world.TickRate;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
@@ -30,6 +57,8 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
@@ -40,9 +69,14 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,16 +85,18 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class ServerPages {
     private static final Set<String> ANTICHEAT = Set.of(
         "nocheatplus", "negativity", "warden", "horizon", "vulcan", "abc", "spartan", "kauri", "anticheatreloaded",
-        "witherac", "godseye", "matrix", "wraith", "antixrayheuristics", "grimac", "grim", "themis", "foxaddition",
-        "guardianac", "ggintegrity", "lightanticheat", "polar", "intave", "polarloader", "fairplay", "cultac",
-        "angleguard", "totemguard", "realac", "karhu", "karhuac", "verus", "grizzly", "kratos",
-        "kratosbedrockcontrol", "baritoneremover");
+        "anticheataddition", "witherac", "godseye", "matrix", "wraith", "antixrayheuristics", "grimac", "grim", "themis", "foxaddition",
+        "guardianac", "ggintegrity", "lightanticheat", "polar", "intave", "mx", "sparky", "polarloader", "fairplay", "cultac",
+        "angleguard", "totemguard", "realac", "karhu", "karhuac", "karhuapi", "karhuloader", "verus", "verusapi", "grizzly", "kratos",
+        "kratosbedrockcontrol", "baritoneremover", "aac", "aac5");
     private static final Set<String> ANTIEXPLOIT = Set.of(
         "illegalstack", "exploitsx", "anarchyexploitfixes", "exploitfixer", "coffeeprotect", "lpx", "antispoof",
         "antihealthindicator", "sonar", "foxgate", "foxgateplus");
@@ -80,7 +116,21 @@ final class ServerPages {
     private static final int[][] BAND_CELLS = {{170, 126, 126, 148}, {184, 130, 136, 140}, {179, 120, 129, 0},
             {230, 170, 170, 170}, {204, 168, 170, 170}, {236, 180, 190, 200}};
 
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH);
+    private static final DateTimeFormatter DAY_YEAR = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ENGLISH);
+
     private ServerPages() {}
+
+    static String day(long at) {
+        LocalDate d = LocalDate.ofInstant(Instant.ofEpochMilli(at), ZoneId.systemDefault()), now = LocalDate.now();
+        if (d.equals(now)) return "today";
+        return d.format(d.getYear() == now.getYear() ? DAY : DAY_YEAR);
+    }
+
+    static String clock(long at) {
+        return CLOCK.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()));
+    }
 
     static Doc build(ServerInfoScreen s, int w) {
         Doc d = new Doc();
@@ -93,9 +143,12 @@ final class ServerPages {
             case PLUGINS -> plugins(d, w);
             case PLAYERS -> players(s, d, w);
             case WORLD -> world(s, d, w);
+            case SEED -> seed(s, d, w);
             case CONNECTION -> connection(s, d, w);
             case CHANNELS -> channels(s, d, w);
             case COOKIES -> cookies(s, d, w);
+            case TRAFFIC -> LivePages.traffic(s, d, w);
+            case ACTIVITY -> LivePages.activity(s, d, w);
         }
         return d;
     }
@@ -124,11 +177,8 @@ final class ServerPages {
         return list;
     }
 
-    private static List<String> channelNames() {
-        Set<String> all = new LinkedHashSet<>();
-        synchronized (ChannelFetcher.REGISTERED) { all.addAll(ChannelFetcher.REGISTERED); }
-        synchronized (ChannelFetcher.SEEN) { all.addAll(ChannelFetcher.SEEN); }
-        List<String> list = new ArrayList<>(all);
+    static List<String> channelNames() {
+        List<String> list = new ArrayList<>(ChannelFetcher.names());
         list.sort(String::compareTo);
         return list;
     }
@@ -136,11 +186,23 @@ final class ServerPages {
     private static void counts(ServerInfoScreen s) {
         ServerSoftware.Result r = softwareResult();
         if (r != null && r.evidence() != null) s.counts.put(ServerInfoScreen.Page.SOFTWARE, String.valueOf(r.evidence().size()));
-        if (PluginScanner.INSTANCE.scanned()) s.counts.put(ServerInfoScreen.Page.PLUGINS, String.valueOf(PluginScanner.INSTANCE.results().size()));
+        int found = PluginFinds.count();
+        if (PluginScanner.INSTANCE.scanned() || found > 0) s.counts.put(ServerInfoScreen.Page.PLUGINS, String.valueOf(found));
         int ch = channelNames().size();
         if (ch > 0) s.counts.put(ServerInfoScreen.Page.CHANNELS, String.valueOf(ch));
         int ck = CookieObserver.list().size();
         if (ck > 0) s.counts.put(ServerInfoScreen.Page.COOKIES, String.valueOf(ck));
+        if (TrafficMeter.measuring()) s.counts.put(ServerInfoScreen.Page.TRAFFIC, LivePages.speed(TrafficMeter.bytesPerSecond()));
+        int events = ActivityLog.size();
+        if (events > 0) s.counts.put(ServerInfoScreen.Page.ACTIVITY, String.valueOf(events));
+        if (Defenses.protection().tone() == Defenses.Tone.BAD) s.counts.put(ServerInfoScreen.Page.SEED, "!");
+        Changes.Since since = Changes.current();
+        if (since != null) s.changed.putAll(ChangeText.pages(since.changes()));
+    }
+
+    static String kind(String name) {
+        String c = category(name);
+        return c.equals(CATEGORIES[4]) ? "" : c.toLowerCase(Locale.ROOT);
     }
 
     static String category(String name) {
@@ -280,7 +342,7 @@ final class ServerPages {
         return w;
     }
 
-    private static int level(String c) {
+    static int level(String c) {
         if (c == null) return 0;
         String l = c.toLowerCase(Locale.ROOT);
         return l.contains("high") ? 3 : l.contains("medium") ? 2 : l.contains("low") ? 1 : 0;
@@ -481,9 +543,12 @@ final class ServerPages {
     private static void overview(ServerInfoScreen s, Doc d, int w) {
         int by = t6(0, 8, 12, 0, 0, 0);
         if (by > 0) d.add(new Doc.Gap(by));
+        OverviewExtras.since(s, d, w);
         d.add(band(s, w));
         d.add(new Doc.Gap(t6(14, 14, 14, 16, 16, 16) - 1));
         lower(s, d, w);
+        OverviewExtras.missing(s, d, w, softwareResult(), verdict(), report());
+        OverviewExtras.you(s, d, w);
     }
 
     private static Doc.Box band(ServerInfoScreen s, int w) {
@@ -521,6 +586,9 @@ final class ServerPages {
         List<Why> pw = new ArrayList<>();
         if (hops.length > 1) pw.add(new Why("Then " + String.join(", ", List.of(hops).subList(1, hops.length)), Paint.dim(), null, 0));
         else if (hops.length == 1 && rewrites(r, hops[0])) pw.add(new Why("Rewrites the brand", Paint.dim(), null, 0));
+        ProxySigns.Info behind = r != null ? r.proxyInfo() : null;
+        boolean guessed = behind != null && hops.length > 0 && !behind.sure();
+        if (behind != null && behind.kept()) pw.add(new Why("Known since ", Paint.dim(), behind.sinceLabel(), Paint.sub()));
 
         RealVersion.Result rr = rep != null ? rep.result() : null;
         String vv, vs = null, vq;
@@ -535,7 +603,7 @@ final class ServerPages {
                 vv = cap(range);
             }
             boolean hidden = rr.text() != null && rr.text().contains("(hidden by ");
-            vq = rr.method() != null && !rr.method().isBlank() ? "From the " + rr.method() : hidden ? "Hidden by the translation" : "Not enough signals yet";
+            vq = rr.method() != null && !rr.method().isBlank() ? "From the " + rr.method() : hidden ? "Hidden by the translation" : OverviewExtras.versionHint(rep);
             warn = rep.disagree() != null && !rep.disagree().isBlank();
             if (rep.through() != null && !rep.through().isBlank()) {
                 vw.add(new Why("Joined through", Paint.dim(), null, 0));
@@ -544,10 +612,10 @@ final class ServerPages {
         } else {
             boolean known = VersionKeeper.version != null && !"unknown".equals(VersionKeeper.version);
             vv = known ? VersionKeeper.version : "Unknown";
-            vq = known ? "From the core pack" : "Not enough signals yet";
+            vq = known ? "From the core pack" : OverviewExtras.versionHint(rep);
         }
 
-        String an = v == null ? "Unknown" : !v.done() && (v.name() == null || v.name().isBlank()) ? "Checking…" : or(v.name(), "None found");
+        String an = v == null ? "Unknown" : !OverviewExtras.finished(v) && (v.name() == null || v.name().isBlank()) ? "Checking…" : or(v.name(), "None found");
         boolean named = v != null && v.name() != null && !v.name().isBlank() && !"Unknown".equals(v.name());
         String reason = v != null && !named && v.reason() != null && !v.reason().isBlank() ? v.reason() : null;
         List<Why> aw = new ArrayList<>();
@@ -561,10 +629,11 @@ final class ServerPages {
             new Cell("Software", r != null ? or(r.software(), "Unknown") : "Unknown", null, r != null ? r.confidence() : null, null, false,
                     sw, null, "Software details", ServerInfoScreen.Page.SOFTWARE),
             new Cell("Proxy", r == null ? "Unknown" : hops.length > 0 ? cap(hops[0]) : "None", null, null,
-                    hops.length > 0 ? "At least " + plural(hops.length, "hop", "hops") : "Not detected", false,
+                    guessed ? "Probably, the brand is hidden" : hops.length > 0 ? "At least " + plural(hops.length, "hop", "hops") : "Not detected", false,
                     pw, null, "Connection details", ServerInfoScreen.Page.CONNECTION),
             new Cell("Real version", vv, vs, null, vq, warn, vw, null, "Version details", ServerInfoScreen.Page.VERSION),
-            new Cell("Anticheat", an, null, reason == null && v != null ? v.confidence() : null, null, false,
+            new Cell("Anticheat", an, null, reason == null && v != null ? v.confidence() : null,
+                    OverviewExtras.watching(v) >= 0L ? OverviewExtras.seconds(OverviewExtras.watching(v)) : null, false,
                     aw, reason, "Anticheat details", ServerInfoScreen.Page.ANTICHEAT)
         };
 
@@ -665,20 +734,21 @@ final class ServerPages {
         Doc.Line ph = head("Plugins");
         left.add(ph);
         int end;
-        if (ps.running() || !ps.scanned()) {
+        List<String> finds = PluginFinds.plugins();
+        if (ps.running() || !ps.scanned() && finds.isEmpty()) {
             left.add(new Doc.Gap(t6(13, 11, 11, 11, 11, 9)));
             Doc.Line a = new Doc.Line(t6(16, 16, 16, 20, 20, 16));
             if (ps.running()) {
                 a.text(0, "Scanning…", Paint.dim());
             } else {
                 String scan = "Scan plugins";
-                a.link(0, scan, () -> ps.run(true, true, false, true));
+                a.link(0, scan, () -> ps.runAll());
                 a.text(Paint.w(Paint.c(scan)) + 8, "Not scanned yet", Paint.dim());
             }
             left.add(a);
             end = height(left);
         } else {
-            List<String> names = new ArrayList<>(ps.results());
+            List<String> names = new ArrayList<>(finds);
             names.sort(String.CASE_INSENSITIVE_ORDER);
             int flagged = 0, ac = 0;
             for (String p : names) {
@@ -688,10 +758,11 @@ final class ServerPages {
             }
             String summary = !smog ? names.size() + " found, " + flagged + " anticheat, anti-exploit or hider"
                     : names.isEmpty() ? "None found" : names.size() + " found" + (ac > 0 ? ", " + ac + " anticheat or exploit" : "");
-            String details = "Scan details";
+            if (!ps.scanned()) summary = names.size() + " found without a scan";
+            String details = ps.scanned() ? "Scan details" : "Scan plugins";
             int dw = Paint.w(Paint.c(details));
             sum(ph, summary, Paint.dim(), lw - dw - 8 - ph.cur);
-            ph.link(lw - dw, details, () -> s.setPage(ServerInfoScreen.Page.PLUGINS));
+            ph.link(lw - dw, details, ps.scanned() ? () -> s.setPage(ServerInfoScreen.Page.PLUGINS) : () -> ps.runAll());
             end = names.isEmpty() ? height(left) : grid(left, names, lw, w) - t6(2, 2, 3, 2, 3, 3);
         }
         int hy = end + t6(14, 12, 12, 14, 13, 14), py = hy + t6(14, 12, 12, 16, 15, 14), now = height(left);
@@ -717,6 +788,7 @@ final class ServerPages {
                 Doc.Span ns = new Doc.Span(9, shown, Paint.text(), Doc.RAW);
                 if (shown != full) ns.tip(List.of(full));
                 row.add(ns);
+                row.about(Doc.Subject.player(p.getProfile().name(), p.getProfile().id()));
                 row.pill(px, account(p.getProfile().id()), Paint.sub());
                 String gm = gamemode(p);
                 if (!gm.isEmpty()) row.text(px + row.last().width() + t6(6, 6, 6, 6, 6, 12), gm, Paint.sub());
@@ -744,7 +816,7 @@ final class ServerPages {
         String dim = or(WorldInfo.dimension, lvl != null ? lvl.dimension().identifier().toString() : null);
         if (dim != null) grow(world, "World", rp, kx).t(dim, Paint.sub(), vm);
         if (lvl != null) {
-            grow(world, "World", rp, kx).t(lvl.getDifficulty().getDisplayName().getString() + ", day " + lvl.getGameTime() / 24000L, Paint.sub(), vm);
+            grow(world, "World", rp, kx).t(lvl.getDifficulty().getDisplayName().getString() + ", day " + lvl.getOverworldClockTime() / 24000L, Paint.sub(), vm);
         }
         String tps = fmtTps();
         if (tps != null) grow(world, "World", rp, kx).t(tps, Paint.sub(), vm);
@@ -791,6 +863,13 @@ final class ServerPages {
         into.add(new Doc.Gap(t6(13, 11, 11, 11, 11, 13)));
         int cw = t6(sx(92, w), (lw + 8) / 3, sx(98, w), lw / 3, sx(120, w), sx(130, w));
         int shown = Math.min(names.size(), 21), rows = (shown + 2) / 3, iw = Paint.iconW(Paint.ANTICHEAT);
+        int[] need = new int[3];
+        for (int i = 0; i < shown; i++) {
+            String n = names.get(i);
+            int icon = iw > 0 && !category(n).equals(CATEGORIES[4]) ? iw + 4 : 0;
+            need[i / rows] = Math.max(need[i / rows], Paint.w(Paint.c(n)) + icon);
+        }
+        Doc.Col[] cols = Doc.cols(need, cw, lw, 6);
         for (int r = 0; r < rows; r++) {
             Doc.Line l = new Doc.Line(rp);
             for (int c = 0; c < 3; c++) {
@@ -798,10 +877,9 @@ final class ServerPages {
                 if (i >= shown) continue;
                 String n = names.get(i), cat = category(n);
                 boolean flag = !cat.equals(CATEGORIES[4]);
-                l.at(c * cw).t(n, flag ? Paint.acc() : Paint.sub(), Math.max(20, cw - 6 - (flag && iw > 0 ? iw + 4 : 0)));
-                if (!flag) continue;
-                l.last().tip(List.of(Paint.c(n), Paint.c(cat)));
-                if (iw > 0) l.sp(4).i(Paint.ANTICHEAT, Paint.acc());
+                l.at(cols[c].x()).t(n, flag ? Paint.acc() : Paint.sub(), Math.max(20, cols[c].room() - (flag && iw > 0 ? iw + 4 : 0)));
+                l.last().about(Doc.Subject.plugin(n)).tip(flag ? Doc.Tip.of(List.of(Paint.c(n), Paint.c(cat))) : null);
+                if (flag && iw > 0) l.sp(4).i(Paint.ANTICHEAT, Paint.acc());
             }
             into.add(top(l));
         }
@@ -879,7 +957,7 @@ final class ServerPages {
         if (!d.full.isEmpty() && d.full.getLast() instanceof Doc.Gap) d.full.removeLast();
         d.add(new Doc.Gap(t6(12, 12, 10, 14, 12, 12)));
         filters(s, d, w, n, nb, nc);
-        evidence(s, d, w, rows);
+        evidence(s, d, w, rows, pluginSigns(r));
         notes(d, w, r.notes());
     }
 
@@ -1014,7 +1092,7 @@ final class ServerPages {
         return sp.on(act);
     }
 
-    private static void evidence(ServerInfoScreen s, Doc d, int w, List<Ev> rows) {
+    private static void evidence(ServerInfoScreen s, Doc d, int w, List<Ev> rows, Set<String> plugins) {
         int theme = t6(0, 1, 2, 3, 4, 5);
         boolean va = theme == 4, rules = rowRules();
         Doc.Well pw = new Doc.Well();
@@ -1076,8 +1154,9 @@ final class ServerPages {
                 };
             }
             l.text(dx, or(e.detail(), ""), Paint.sub(), Math.max(20, dmax));
-            l.icon(ox, co ? Paint.CONFIG : Paint.BUILTIN, Paint.dim());
-            Doc.Tip tip = evTip(e, v.cls());
+            boolean plugin = plugins.contains(or(e.detail(), ""));
+            l.icon(ox, plugin ? Paint.PLUGINS : co ? Paint.CONFIG : Paint.BUILTIN, Paint.dim());
+            Doc.Tip tip = evTip(e, v.cls(), plugin);
             l.tip = tip;
             for (Doc.Span sp : l.spans) if (sp.clips()) sp.tip(tip);
             l.rowBg = true;
@@ -1100,18 +1179,26 @@ final class ServerPages {
         return HontunTheme.smog() ? Paint.sm(famLabel(e)) : Paint.c(famLabel(e));
     }
 
-    private static Doc.Tip evTip(ServerSoftware.Evidence e, int cls) {
+    private static Set<String> pluginSigns(ServerSoftware.Result r) {
+        if (r == null || r.proxyInfo() == null) return Set.of();
+        Set<String> out = new HashSet<>();
+        for (ProxySigns.Sign s : r.proxyInfo().signs()) if (s.fromPlugin()) out.add(ServerSoftware.signDetail(s));
+        return out;
+    }
+
+    private static Doc.Tip evTip(ServerSoftware.Evidence e, int cls, boolean plugin) {
         boolean co = e.origin() == ServerSoftware.Origin.CONFIG;
         Doc.Tip t = new Doc.Tip(t6(280, 270, 0, 0, 0, 330));
         t.line().at(0).p(or(e.signal(), "?"), Paint.NORMAL, -1).sp(5)
-                .i(co ? Paint.CONFIG : Paint.BUILTIN, Paint.dim()).sp(5).t(co ? "config" : "built-in", Paint.dim());
+                .i(plugin ? Paint.PLUGINS : co ? Paint.CONFIG : Paint.BUILTIN, Paint.dim()).sp(5).t(plugin ? "plugin" : co ? "config" : "built-in", Paint.dim());
         String det = or(e.detail(), "");
         if (!det.isEmpty()) t.para(Paint.c(det), Paint.sub());
         if (e.weight() > 0) {
             t.line().at(0).t("+" + e.weight(), cls == 1 ? Paint.green() : Paint.red()).sp(5).t(famLabel(e), Paint.sub()).sp(5)
                     .t(cls == 1 ? "supports the verdict" : "speaks against the verdict", Paint.dim());
         }
-        String why = co ? "Depends on server config: " + or(e.config(), "an option can turn this off.") : BUILT_IN_WHY;
+        String why = plugin ? "Comes from a plugin, so it goes away when the plugin is removed."
+                : co ? "Depends on server config: " + or(e.config(), "an option can turn this off.") : BUILT_IN_WHY;
         t.para(Paint.c(why), Paint.dim());
         return t;
     }
@@ -1163,11 +1250,12 @@ final class ServerPages {
             hero(d, w, heroBase(), "Anticheat", "Unknown", null, null, Paint.NORMAL, -1, null, "Nothing collected yet");
             return;
         }
-        String name = !v.done() && (v.name() == null || v.name().isBlank()) ? "Checking…" : or(v.name(), "None found");
+        String name = !OverviewExtras.finished(v) && (v.name() == null || v.name().isBlank()) ? "Checking…" : or(v.name(), "None found");
         AnticheatDetect.Verdict also = v.also() != null && v.also().name() != null && !v.also().name().isBlank() ? v.also() : null;
         boolean named = v.name() != null && !v.name().isBlank() && !v.name().equals("Unknown");
         String reason = also == null && !named && v.reason() != null && !v.reason().isBlank() ? v.reason() : null;
-        boolean extra = also != null || reason != null;
+        long watching = also == null && reason == null ? OverviewExtras.watching(v) : -1L;
+        boolean extra = also != null || reason != null || watching >= 0;
         Doc.Box hb = hero(d, w, extra ? t6(68, 69, 72, 82, 82, 62) : heroBase(), "Anticheat", name, null,
                 v.source() != null && !v.source().isBlank() ? "from " + v.source() : null, Paint.NORMAL, -1, v.confidence(), null);
         if (also != null) {
@@ -1183,6 +1271,8 @@ final class ServerPages {
             if (also.source() != null && !also.source().isBlank()) ar.sp(5).t("from " + also.source(), Paint.dim());
         } else if (reason != null) {
             heroRow(hb, 0, w).t(cap(reason), Paint.sub(), w - 2 * heroPad());
+        } else if (watching >= 0) {
+            heroRow(hb, 0, w).t("Still watching, " + OverviewExtras.seconds(watching), Paint.sub(), w - 2 * heroPad());
         }
         d.add(head("How it was found"));
         d.add(new Doc.Gap(t6(22, 18, 20, 18, 18, 16) - 9));
@@ -1195,7 +1285,7 @@ final class ServerPages {
                 val(pl, "Scanning…", Paint.dim(), vw, null, w);
             } else {
                 val(pl, "Not scanned yet", Paint.sub(), vw, null, w).sp(gap);
-                linkT(pl, "Scan plugins", () -> ps.run(true, true, false, true));
+                linkT(pl, "Scan plugins", () -> ps.runAll());
             }
         } else {
             found(pl, v.plugins(), plural(ps.results().size(), "scanned plugin", "scanned plugins"), vw, w);
@@ -1204,7 +1294,7 @@ final class ServerPages {
         int chn = channelNames().size();
         found(next(rows, "Channels", kw), v.channels(), chn > 0 ? plural(chn, "plugin channel", "plugin channels") : "no plugin channels", vw, w);
         List<Integer> ids = v.pings() == null ? List.of() : v.pings();
-        val(next(rows, "Pings", kw), ids.isEmpty() ? "none" : String.valueOf(ids.size()), Paint.sub(), vw, null, w);
+        val(next(rows, "Pings", kw), ids.isEmpty() ? "none" : String.valueOf(ids.size()), Paint.sub(), vw, v.skipped(), w);
         for (Doc.Line r : rows) d.add(r);
         int acSkipped = AnticheatDetect.COLLECTOR.skippedChannels();
         if (acSkipped > 0) note(d, acSkipped + " more anticheat channels were not counted (limit 256), their names are in " + Oversize.where(AnticheatDetect.OVERSIZE_CHANNELS));
@@ -1224,7 +1314,7 @@ final class ServerPages {
             int cw = check != null ? Paint.iconW(Paint.CHECK) + gap + Paint.w(Paint.c(check)) + 10 : 0;
             fl.t(guess != null ? guess : "none", guess != null ? Paint.text() : Paint.sub(), Math.max(20, w - kw - Math.min(w / 2, cw)));
             if (check != null) {
-                fl.at(Math.max(at, fl.cur + 10)).i(Paint.CHECK, Paint.acc());
+                fl.at(Math.max(Math.min(at, w - cw + 10), fl.cur + 10)).i(Paint.CHECK, Paint.acc());
                 if (Paint.iconW(Paint.CHECK) > 0) fl.sp(gap);
                 fl.t(check, Paint.sub(), Math.max(20, w - fl.cur));
             }
@@ -1232,6 +1322,10 @@ final class ServerPages {
         } else {
             Doc.Line fl = kvRow("Fingerprint", kw, true);
             d.add(val(fl, guess != null ? guess : "none", Paint.sub(), vw, check, w));
+        }
+        if (!v.keepAlives().isEmpty()) {
+            d.add(val(kvRow("Keep-alives", kw, true), String.valueOf(v.keepAlives().size()), Paint.sub(), vw,
+                    String.join(", ", v.keepAlives().stream().map(String::valueOf).toList()), w));
         }
         int tp = v.teleports();
         d.add(val(kvRow("Setbacks", kw, true), or(v.setbacks(), "none"), Paint.sub(), vw,
@@ -1261,7 +1355,7 @@ final class ServerPages {
         if (rep == null || rep.result() == null) {
             boolean none = VersionKeeper.version == null || "unknown".equals(VersionKeeper.version);
             hero(d, w, heroBase(), "Real version", none ? "Unknown" : VersionKeeper.version, null, null, Paint.NORMAL, -1, null,
-                    none ? "Not enough evidence yet" : "From the core pack");
+                    none ? OverviewExtras.versionHint(rep) : "From the core pack");
             return;
         }
         RealVersion.Result r = rep.result();
@@ -1449,16 +1543,30 @@ final class ServerPages {
         List<String> list = ps.results();
         boolean running = ps.running();
         String scan = running ? "Scanning…" : ps.scanned() ? "Scan again" : "Scan";
-        String bypass = "Plugin hider bypass";
-        int scanW = btnW(scan), bypassW = btnW(bypass);
+        int scanW = btnW(scan);
         Doc.Line h = title(d, "Plugins");
-        sum(h, running ? "scanning…" : ps.scanned() ? list.size() + " found" + foundBy(ps.sources()) : "not scanned",
-                Paint.dim(), w - scanW - btnGap() - bypassW - 8 - h.cur);
-        d.buttons.add(new Doc.Btn(scan, h, 0, scanW, running ? null : () -> ps.run(true, true, false, true), Paint.REFRESH));
-        d.buttons.add(new Doc.Btn(bypass, h, scanW + btnGap(), bypassW, running ? null : () -> ps.run(false, false, true, false), Paint.SEARCH));
+        List<String> all = PluginFinds.plugins(), extra = new ArrayList<>(PluginFinds.extra());
+        extra.removeIf(n -> list.stream().anyMatch(n::equalsIgnoreCase));
+        foundLine(h, ps, running, all, extra, w - scanW - 8);
+        d.buttons.add(new Doc.Btn(scan, h, 0, scanW, running ? null : () -> ps.runAll(), Paint.REFRESH));
         gapTo(d, blockTop());
-        if (ps.skipped() > 0) note(d, ps.skipped() + " suggested names were not listed (over 512 names or longer than 64 chars), see " + Oversize.where(PluginScanner.OVERSIZE));
-        if (list.isEmpty()) {
+        Doc.Line mrow = new Doc.Line(14).text(0, "Run", Paint.sub());
+        int mcur = Paint.w(Paint.c("Run")) + 8;
+        if (running) mrow.text(mcur, "All", Paint.dim());
+        else mrow.link(mcur, "All", () -> ps.runAll());
+        mcur += Paint.w(Paint.c("All")) + 10;
+        for (PluginScanner.Method m : PluginScanner.Method.values()) {
+            if (running) mrow.text(mcur, m.id, Paint.dim());
+            else mrow.link(mcur, m.id, () -> ps.runOnly(m));
+            mcur += Paint.w(Paint.c(m.id)) + 10;
+        }
+        d.add(mrow);
+        d.add(new Doc.Gap(6));
+        if (ps.skipped() > 0) {
+            note(d, ps.skipped() + " suggested names were not listed (too many or too long), see " + Oversize.where(PluginScanner.OVERSIZE));
+            d.add(new Doc.Gap(8));
+        }
+        if (list.isEmpty() && (extra.isEmpty() || running || !ps.scanned())) {
             Doc.Well well = panel();
             Doc.Line l = new Doc.Line(Paint.vanilla() ? 40 : 46);
             int tx = 10;
@@ -1471,21 +1579,190 @@ final class ServerPages {
             l.text(tx, msg, Paint.sub(), w - tx - 10);
             well.inner.add(l);
             d.add(close(well));
-        } else {
-            boolean first = true;
-            for (String cat : CATEGORIES) {
-                List<String> in = new ArrayList<>();
-                for (String p : list) if (category(p).equals(cat)) in.add(p);
-                if (in.isEmpty()) continue;
-                if (!first) d.add(new Doc.Gap(8));
-                first = false;
-                Doc.Line ch = new Doc.Line(12).text(0, cat, Paint.sub()).at(Paint.w(Paint.c(cat)) + 6);
-                sum(ch, String.valueOf(in.size()), Paint.dim(), 0);
-                d.add(ch);
-                pluginGrid(d, in, w);
-            }
+        } else if (!list.isEmpty()) {
+            pluginGrid(d, list, w);
         }
+        if (!extra.isEmpty()) {
+            if (!list.isEmpty() || running || !ps.scanned()) d.add(new Doc.Gap(8));
+            findRows(d, extra, w);
+        }
+        otherNamespaces(d, ps.others(), w);
         note(d, "The bypass enumerates /help and /execute run suggestions. Use it when the server hides its plugins.");
+    }
+
+    private static final int SHOWN_LABELS = 12;
+
+    private static void otherNamespaces(Doc d, List<OtherNamespaces.Space> list, int w) {
+        if (list.isEmpty()) return;
+        d.add(new Doc.Gap(13));
+        int y = height(d.full) + 1;
+        Doc.Line h = head("Other namespaces");
+        sum(h, list.size() + ", some of them may be plugins", Paint.dim(), w - h.cur);
+        d.add(h);
+        gapTo(d, y + t6(20, 20, 17, 20, 17, 18));
+        columns(d, list, w, s -> false, ServerPages::spaceCell);
+    }
+
+    private static void spaceCell(Doc.Line l, int x, OtherNamespaces.Space s, int max) {
+        Doc.Tip t = new Doc.Tip();
+        t.line().text(0, s.name(), Paint.text());
+        labels(t, "Commands", s.commands());
+        labels(t, "Channels", s.channels());
+        labels(t, "Possible", s.channels().stream().flatMap(c -> PluginNames.channel(c).stream()).distinct().toList());
+        l.at(x).t(s.name(), Paint.sub(), max).last().tip(t).about(Doc.Subject.namespace(s.name()));
+    }
+
+    private static void labels(Doc.Tip t, String title, List<String> names) {
+        if (names.isEmpty()) return;
+        int more = names.size() - SHOWN_LABELS;
+        Doc.Line l = t.line().t(title, Paint.dim()).sp(6);
+        int at = l.cur, room = Math.max(80, Paint.tipMax() - at);
+        List<String> parts = wrap(String.join(", ", more > 0 ? names.subList(0, SHOWN_LABELS) : names) + (more > 0 ? " and " + more + " more" : ""), room);
+        l.t(parts.getFirst(), Paint.acc(), room);
+        for (int i = 1; i < parts.size(); i++) t.line().text(at, parts.get(i), Paint.acc(), room);
+    }
+
+    private static void foundLine(Doc.Line h, PluginScanner ps, boolean running, List<String> all, List<String> extra, int right) {
+        int n = all.size(), proxied = 0, packs = 0;
+        for (String p : all) if (PluginFinds.proxy(p)) proxied++;
+        for (String p : extra) if (PluginFinds.pack(p)) packs++;
+        List<Part> parts = new ArrayList<>();
+        if (running) {
+            parts.add(new Part("scanning…", Paint.dim()));
+        } else if (!ps.scanned()) {
+            parts.add(new Part(n > 0 ? "not scanned, " : "not scanned", Paint.dim()));
+            if (n > 0) parts.add(new Part(n + " found without a scan", Paint.green()));
+        } else if (ps.results().isEmpty() && n > 0 && ps.others().isEmpty()) {
+            parts.add(new Part("commands are hidden here, ", Paint.dim()));
+            parts.add(new Part(n + " found without them", Paint.green()));
+        } else {
+            parts.add(new Part(n + " found" + (proxied == 0 ? foundBy(ps.sources()) : ""), Paint.dim()));
+        }
+        if (!running && proxied > 0) {
+            parts.add(new Part(", ", Paint.dim()));
+            parts.add(new Part(proxied + " of them on the proxy", Paint.acc()));
+        }
+        if (!running && packs > 0) parts.add(new Part(", " + plural(packs, "data pack", "data packs"), Paint.dim()));
+        for (Part p : parts) {
+            if (right - h.cur < 20) break;
+            sum(h, p.text(), p.color(), right - h.cur);
+        }
+        String by = ps.scanned() && proxied > 0 ? foundBy(ps.sources()) : "";
+        if (!by.isEmpty()) h.last().tip(List.of(Paint.c("The scan found " + ps.results().size() + by)));
+    }
+
+    private record Part(String text, int color) {}
+
+    static String reason(PluginClues.Clue c) {
+        if (c.source() == PluginClues.Source.COMMAND) return (c.sure() ? "by command " : "probably, by command ") + c.why();
+        return c.sure() ? c.why() : "probably, " + c.why();
+    }
+
+    private static String also(List<PluginClues.Clue> clues, PluginClues.Clue shown) {
+        if (shown.source() == PluginClues.Source.PACK) return "";
+        for (PluginClues.Clue c : clues) if (c.source() == PluginClues.Source.PACK) return ", also in the resource pack";
+        return "";
+    }
+
+    static PluginClues.Clue best(List<PluginClues.Clue> clues) {
+        PluginClues.Clue out = null;
+        for (PluginClues.Clue c : clues) {
+            if (out == null || c.sure() && !out.sure() || c.sure() == out.sure() && c.source().ordinal() < out.source().ordinal()) out = c;
+        }
+        return out;
+    }
+
+    private static void findRows(Doc d, List<String> names, int w) {
+        Set<String> packs = new java.util.HashSet<>();
+        for (String n : names) if (PluginFinds.pack(n)) packs.add(n);
+        names.sort(Comparator.comparing((String n) -> packs.contains(n)).thenComparing(String.CASE_INSENSITIVE_ORDER));
+        boolean m1 = HontunTheme.modern1(), m2 = HontunTheme.modern2();
+        int in = m1 ? 8 : m2 ? 9 : 10, nameW = 60, pillW = 40, pg = Paint.term() ? 12 : 6;
+        for (String n : names) {
+            PluginClues.Clue c = best(PluginClues.of(n));
+            if (c == null) continue;
+            nameW = Math.max(nameW, Paint.w(Paint.c(n)));
+            pillW = Math.max(pillW, Paint.pillWidth(Paint.c(c.source().label), Paint.ACC, -1));
+        }
+        int px = in + Math.min(nameW, w * 3 / 10) + 10, rx = px + pillW + 10;
+        Doc.Well well = m1 || m2 ? null : panel();
+        int rows = 0;
+        for (String n : names) {
+            List<PluginClues.Clue> clues = PluginClues.of(n);
+            PluginClues.Clue c = best(clues);
+            if (c == null) continue;
+            boolean pack = packs.contains(n);
+            String cat = category(n), tag = cat.toLowerCase(Locale.ROOT), side = PluginFinds.side(n);
+            boolean flag = !pack && !cat.equals(CATEGORIES[4]);
+            Doc.Line l = new Doc.Line(m2 ? 15 : 20);
+            l.text(in, n, pack ? Paint.sub() : flag ? Paint.acc() : Paint.text(), px - in - 8);
+            l.pill(px, c.source().label, pack ? Paint.DIM : Paint.ACC, -1);
+            int right = w - in, room = right - 8 - rx - 60;
+            int flagW = flag ? Paint.pillWidth(Paint.c(tag), Paint.ACC, Paint.ANTICHEAT) + pg : 0;
+            if (flag && flagW > room) flag = false;
+            if (side != null && Paint.pillWidth(Paint.c(side), Paint.ACC, -1) > room - (flag ? flagW : 0)) side = null;
+            if (flag) l.pill(right -= Paint.pillWidth(Paint.c(tag), Paint.ACC, Paint.ANTICHEAT), tag, Paint.ACC, Paint.ANTICHEAT);
+            if (side != null) {
+                if (flag) right -= pg;
+                l.pill(right -= Paint.pillWidth(Paint.c(side), Paint.ACC, -1), side, Paint.ACC, -1);
+            }
+            if (right - 8 - rx >= 20) l.text(rx, reason(c) + also(clues, c), Paint.sub(), right - 8 - rx);
+            Doc.Tip t = new Doc.Tip();
+            tipName(t, n);
+            if (!pack && !cat.equals(CATEGORIES[4])) t.line().text(0, cat, Paint.acc());
+            clueLines(t, n, clues, false);
+            l.tip = t;
+            l.about(Doc.Subject.plugin(n));
+            for (Doc.Span sp : l.spans) if (sp.clips()) sp.tip(t);
+            if (m1) {
+                l.card = true;
+                d.add(l);
+                continue;
+            }
+            l.rowBg = true;
+            if (m2) {
+                rowCard(d, l);
+                continue;
+            }
+            if (rows++ > 0 && HontunTheme.smog()) {
+                l.ruleTop = true;
+                l.ruleX = 8;
+            }
+            well.inner.add(l);
+        }
+        if (well != null) d.add(close(well));
+    }
+
+    private static void rowCard(Doc d, Doc.Line l) {
+        Doc.Well one = panel();
+        one.inner.add(l);
+        d.add(one);
+        d.add(new Doc.Gap(3));
+    }
+
+    private static void tipName(Doc.Tip t, String name) {
+        t.line().at(0).t(name, Paint.text(), Paint.tipMax());
+    }
+
+    private static void clueLines(Doc.Tip t, String name, List<PluginClues.Clue> clues, boolean listed) {
+        List<PluginFinds.Way> ways = PluginFinds.ways(name);
+        boolean sided = PluginFinds.proxy(name);
+        if (sided) {
+            int shown = Math.min(ways.size(), 8);
+            for (PluginFinds.Way y : ways.subList(0, shown)) {
+                t.line().t(y.channel(), Paint.sub()).sp(10).t(y.proxy() ? "the proxy" : "this server", Paint.acc());
+            }
+            if (ways.size() > shown) t.line().t((ways.size() - shown) + " more channels", Paint.dim());
+        }
+        for (PluginClues.Clue c : clues) {
+            if (c.source() == PluginClues.Source.CHANNEL && (sided ? !ways.isEmpty() : listed)) continue;
+            Doc.Line l = t.line().t(c.source().label, Paint.acc()).sp(6);
+            int at = l.cur, room = Math.max(80, Paint.tipMax() - at - (c.proxy() ? Paint.w(Paint.c("the proxy")) + 6 : 0));
+            List<String> parts = wrap(reason(c), room);
+            if (!parts.isEmpty()) l.t(parts.getFirst(), Paint.sub(), room);
+            if (c.proxy()) l.sp(6).t("the proxy", Paint.acc());
+            for (int i = 1; i < parts.size(); i++) t.line().text(at, parts.get(i), Paint.sub(), room);
+        }
     }
 
     private static String foundBy(Set<String> sources) {
@@ -1494,16 +1771,18 @@ final class ServerPages {
         if (sources.contains("version")) by.add("/version suggestions");
         if (sources.contains("bypass")) by.add("the bypass");
         if (sources.contains("query")) by.add("Query");
+        if (sources.contains("channels")) by.add("plugin channels");
         if (by.isEmpty()) return "";
         if (by.size() == 1) return " by " + by.getFirst();
         return " by " + String.join(", ", by.subList(0, by.size() - 1)) + " and " + by.getLast();
     }
 
-    private static void pluginGrid(Doc d, List<String> names, int w) {
-        List<String> sorted = new ArrayList<>(names);
-        sorted.sort(String.CASE_INSENSITIVE_ORDER);
-        int n = sorted.size(), rows = (n + 2) / 3;
-        int pg = Paint.term() ? 12 : 6;
+    private interface ColumnCell<T> {
+        void put(Doc.Line l, int x, T item, int max);
+    }
+
+    private static <T> void columns(Doc d, List<T> items, int w, Predicate<T> flagged, ColumnCell<T> cell) {
+        int n = items.size(), rows = (n + 2) / 3;
         if (HontunTheme.modern1()) {
             int cw = (w - 12) / 3;
             for (int r = 0; r < rows; r++) {
@@ -1511,15 +1790,13 @@ final class ServerPages {
                 for (int c = 0; c < 3; c++) {
                     int i = c * rows + r;
                     if (i >= n) continue;
-                    String name = sorted.get(i);
-                    String cat = category(name);
-                    boolean flag = !cat.equals(CATEGORIES[4]);
+                    boolean flag = flagged.test(items.get(i));
                     int x = c * (cw + 6), tx = flag ? 10 : 7;
                     if (flag) row.put(new FlagCell(), x, 0, cw);
-                    Doc.Line cell = new Doc.Line(20);
-                    cell.card = !flag;
-                    pluginCell(cell, tx, name, cat, flag, cw - tx - 4, pg);
-                    row.put(cell, x, 0, cw);
+                    Doc.Line one = new Doc.Line(20);
+                    one.card = !flag;
+                    cell.put(one, tx, items.get(i), cw - tx - 4);
+                    row.put(one, x, 0, cw);
                 }
                 d.add(row);
             }
@@ -1535,26 +1812,78 @@ final class ServerPages {
                 if (i >= n) continue;
                 int x = 10 + c * (cw + 16);
                 if (r > 0 && rules) l.segs.add(new int[]{x, cw});
-                String name = sorted.get(i);
-                String cat = category(name);
-                pluginCell(l, x, name, cat, !cat.equals(CATEGORIES[4]), cw, pg);
+                cell.put(l, x, items.get(i), cw);
             }
             well.inner.add(l);
         }
         d.add(close(well));
     }
 
+    private static void pluginGrid(Doc d, List<String> names, int w) {
+        int pg = Paint.term() ? 12 : 6;
+        columns(d, names, w, n -> !category(n).equals(CATEGORIES[4]), (l, x, name, max) -> {
+            String cat = category(name);
+            pluginCell(l, x, name, cat, !cat.equals(CATEGORIES[4]), max, pg);
+        });
+    }
+
     private static void pluginCell(Doc.Line l, int x, String name, String cat, boolean flag, int max, int pg) {
         String tag = cat.toLowerCase(Locale.ROOT);
+        String side = PluginFinds.side(name);
+        List<PluginClues.Clue> clues = PluginFinds.clues(name);
         int pw = flag ? Paint.pillWidth(Paint.c(tag), Paint.ACC, Paint.ANTICHEAT) + pg : 0;
-        l.at(x).t(name, flag ? Paint.acc() : Paint.sub(), Math.max(20, max - pw));
-        String ver = PluginScanner.INSTANCE.version(name);
-        if (!flag) {
-            if (ver != null) l.last().tip(List.of(Paint.c(name), Paint.c("Version " + ver + ", from Query")));
-            return;
+        int sw = side != null ? Paint.pillWidth(Paint.c(side), Paint.ACC, -1) + pg : 0;
+        if (max - pw - sw < 40) {
+            side = null;
+            sw = 0;
         }
-        l.last().tip(ver != null ? List.of(Paint.c(name), Paint.c(cat), Paint.c("Version " + ver + ", from Query")) : List.of(Paint.c(name), Paint.c(cat)));
-        l.sp(pg).p(tag, Paint.ACC, Paint.ANTICHEAT);
+        pw += sw;
+        l.at(x).t(name, flag ? Paint.acc() : Paint.sub(), Math.max(20, max - pw));
+        Doc.Subject about = Doc.Subject.plugin(name);
+        l.last().about(about);
+        String ver = PluginScanner.INSTANCE.version(name);
+        ChannelPlugins.Hit hit = PluginScanner.INSTANCE.channelHit(name);
+        Set<PluginScanner.Method> ms = PluginScanner.INSTANCE.methods(name);
+        if (flag || ver != null || hit != null || !ms.isEmpty() || !clues.isEmpty()) {
+            Doc.Tip t = new Doc.Tip();
+            tipName(t, name);
+            if (flag) t.line().text(0, cat, Paint.acc());
+            if (!ms.isEmpty()) t.line().t("Found by ", Paint.dim()).t(PluginScanner.methodList(ms), Paint.acc());
+            if (ver != null) t.line().t("Version ", Paint.dim()).t(ver, Paint.green()).t(" from Query", Paint.dim());
+            clueLines(t, name, clues, hit != null);
+            if (hit != null && !PluginFinds.proxy(name)) {
+                t.line().t("Channel ", Paint.dim()).t(String.join(", ", hit.channels()), Paint.acc());
+                if (!hit.possible().isEmpty()) t.line().t("Possible ", Paint.dim()).t(String.join(", ", hit.possible()), Paint.sub());
+            }
+            l.last().tip(t);
+        }
+        if (side != null) l.sp(pg).p(side, Paint.ACC, -1).last().about(about);
+        if (flag) l.sp(pg).p(tag, Paint.ACC, Paint.ANTICHEAT).last().about(about);
+    }
+
+    static final class Tile extends Doc.Item {
+        private final boolean on;
+
+        Tile(int h, boolean on) {
+            this.h = h;
+            this.on = on;
+        }
+
+        @Override
+        void draw(GuiGraphicsExtractor g, int ox, int oy, int mx, int my) {
+            int bx = ox + x, by = oy + y;
+            if (w <= 2) return;
+            if (HontunTheme.modern2()) {
+                HontunShapes.row(g, bx, by, w, h, on, false);
+            } else if (HontunTheme.modern1()) {
+                Paint.listCard(g, bx, by, w, h, on);
+                if (on) g.fillGradient(bx, by + 1, bx + 3, by + h - 1, Paint.acc(), Paint.accLo());
+            } else {
+                int[] in = Paint.rowInset();
+                Paint.panel(g, bx, by, w, h);
+                if (on) Paint.row(g, bx + in[0], by + in[0], w - in[1], h - 2 * in[0], true, false);
+            }
+        }
     }
 
     private static final class FlagCell extends Doc.Item {
@@ -1580,7 +1909,7 @@ final class ServerPages {
         if (name(p).getString().toLowerCase(Locale.ROOT).contains(low)) return true;
         String id = p.getProfile().id().toString();
         String nd = low.replace("-", "");
-        return id.startsWith(low) || id.replace("-", "").startsWith(nd);
+        return id.startsWith(low) || !nd.isEmpty() && id.replace("-", "").startsWith(nd);
     }
 
     private static boolean self(PlayerInfo p) {
@@ -1623,7 +1952,9 @@ final class ServerPages {
         List<String> hidAll = new ArrayList<>(), hidden = new ArrayList<>();
         if (scanned) for (String n : roster.hidden()) if (!inTab.contains(n.toLowerCase(Locale.ROOT))) hidAll.add(n);
         for (String n : hidAll) if (q.isEmpty() || n.toLowerCase(Locale.ROOT).contains(ql)) hidden.add(n);
-        int total = all.size() + hidAll.size();
+        List<ChatWatch.Seen> chatAll = chatPlayers(all, inTab, hidAll), chatted = new ArrayList<>();
+        for (ChatWatch.Seen c : chatAll) if (q.isEmpty() || c.name().toLowerCase(Locale.ROOT).contains(ql) || c.id().toString().startsWith(ql)) chatted.add(c);
+        int total = all.size() + hidAll.size() + chatAll.size();
 
         boolean smog = HontunTheme.smog(), m2 = HontunTheme.modern2(), m1 = HontunTheme.modern1(), term = Paint.term(), va = Paint.vanilla();
         boolean hv = !term && HontunTheme.hvanilla(), rowBtn = m2 || m1 || smog;
@@ -1640,7 +1971,7 @@ final class ServerPages {
             sum(h, base, Paint.dim(), room - h.cur);
         } else {
             sum(h, base + ", ", Paint.dim(), room - h.cur);
-            sum(h, (shown.size() + hidden.size()) + " of " + total + " shown", Paint.sub(), room - h.cur);
+            sum(h, (shown.size() + hidden.size() + chatted.size()) + " of " + total + " shown", Paint.sub(), room - h.cur);
         }
         if (!rowBtn) d.buttons.add(new Doc.Btn(label, h, 0, bw, act, icon));
 
@@ -1719,6 +2050,7 @@ final class ServerPages {
                 l.last().on(copy).key(full).tip(ct);
             }
             l.tip = playerTip(p);
+            l.about(Doc.Subject.player(p.getProfile().name(), id));
             into.add(l);
         }
         int box = term ? TerminalWidgets.empty() : HontunTheme.argb(0xFF, HontunTheme.surface2());
@@ -1728,7 +2060,27 @@ final class ServerPages {
             l.box(nameX, 8, 8, box);
             l.at(nameX + 9).t(name, Paint.sub(), Math.max(20, accX - nameGap - nameX - 9 - hidW));
             l.sp(hidGap).p("Hidden", Paint.DIM, -1);
-            l.text(accX, "Not in the tab list", Paint.dim());
+            l.about(Doc.Subject.player(name, null));
+            String src = roster.sourceLabel(name);
+            l.at(accX).t(src.isEmpty() ? "Not in the tab list" : "Found by " + src, Paint.dim(), Math.max(20, w - accX));
+            into.add(l);
+        }
+        int chatW = hidGap + Paint.pillWidth(Paint.c("Chat"), Paint.DIM, -1);
+        for (ChatWatch.Seen c : chatted) {
+            Doc.Line l = playerRow(n++, w);
+            l.box(nameX, 8, 8, box);
+            l.at(nameX + 9).t(c.name(), Paint.sub(), Math.max(20, accX - nameGap - nameX - 9 - chatW));
+            l.sp(hidGap).p("Chat", Paint.DIM, -1);
+            l.about(Doc.Subject.player(c.name(), c.id()));
+            l.pill(accX, account(c.id()), Paint.NORMAL, -1);
+            l.text(gmX, "Seen in chat", Paint.dim(), Math.max(20, uuidX - 8 - gmX));
+            String full = c.id().toString();
+            List<Component> ct = List.of(Paint.c(full), Paint.c("Click to copy"));
+            l.at(uuidX).t(shortUuid(c.id()), Paint.sub());
+            l.last().on(() -> s.copy(full)).key(full).tip(ct);
+            l.at(Math.max(l.cur, uuidX + 56)).sp(uuidGap).i(Paint.COPY, Paint.dim());
+            l.last().on(() -> s.copy(full)).key(full).tip(ct);
+            l.tip = Doc.Tip.of(List.of(Paint.c(c.name()), Paint.c("A chat message named this player, but the tab list does not have them."), Paint.c("They can be hidden, on another server or offline.")));
             into.add(l);
         }
         if (n == 0) {
@@ -1784,7 +2136,23 @@ final class ServerPages {
                 Paint.dim(), m2 ? sx(300, w) : 0));
     }
 
+    private static List<ChatWatch.Seen> chatPlayers(List<PlayerInfo> tab, Set<String> inTab, List<String> hidden) {
+        List<ChatWatch.Seen> seen = ChatWatch.players();
+        if (seen.isEmpty()) return seen;
+        Set<UUID> ids = new java.util.HashSet<>();
+        for (PlayerInfo p : tab) ids.add(p.getProfile().id());
+        if (mc().player != null) ids.add(mc().player.getUUID());
+        Set<String> names = new java.util.HashSet<>(inTab);
+        for (String h : hidden) names.add(h.toLowerCase(Locale.ROOT));
+        if (mc().player != null) names.add(mc().player.getGameProfile().name().toLowerCase(Locale.ROOT));
+        List<ChatWatch.Seen> out = new ArrayList<>();
+        for (ChatWatch.Seen c : seen) if (!ids.contains(c.id()) && names.add(c.name().toLowerCase(Locale.ROOT))) out.add(c);
+        return out;
+    }
+
     private record SkinInfo(String hash, boolean signed, String profileName, boolean premium) {}
+
+    private static final Map<Property, SkinInfo> SKINS = new WeakHashMap<>();
 
     private static SkinInfo skinInfo(PlayerInfo p) {
         Property pr;
@@ -1795,7 +2163,10 @@ final class ServerPages {
         } catch (Throwable t) {
             return null;
         }
-        if (pr == null) return null;
+        return pr == null ? null : SKINS.computeIfAbsent(pr, ServerPages::readSkin);
+    }
+
+    private static SkinInfo readSkin(Property pr) {
         String hash = null, pname = null;
         boolean premium = false, signed = false;
         try {
@@ -1866,23 +2237,44 @@ final class ServerPages {
         return l;
     }
 
+    private static String chatReportsValue() {
+        return WorldInfo.chatUnsigned ? "Prevented, chat not signed"
+                : WorldInfo.chatSigned ? "Possible, chat signed"
+                : WorldInfo.secureChat ? "Secure chat on, no chat seen yet" : "No chat seen yet";
+    }
+
+    private static void coordspoof(List<Doc.Line> rows, int kw, int vw) {
+        String src = Coordspoof.live(PluginScanner.INSTANCE.scanned() ? PluginScanner.INSTANCE.results() : null);
+        if (src != null) {
+            next(rows, "Coord spoof", kw).t("Yes", Paint.red(), vw);
+        } else {
+            next(rows, "Coord spoof", kw).t("No", Paint.sub(), vw);
+        }
+    }
+
     private static void world(ServerInfoScreen s, Doc d, int w) {
         var lvl = mc().level;
         String dim = or(WorldInfo.dimension, lvl != null ? lvl.dimension().identifier().toString() : null);
-        Doc.Line h = title(d, "World");
-        if (dim != null) {
-            sum(h, "You are in ", Paint.dim(), 0);
-            sum(h, dim, Paint.sub(), w - h.cur);
-        }
-        int kw = kw(ServerInfoScreen.Page.WORLD), gap = kvGap(), vw = w - kw;
-        List<Doc.Line> rows = new ArrayList<>();
         List<String> levels;
         synchronized (WorldInfo.levels) { levels = new ArrayList<>(WorldInfo.levels); }
-        if (dim != null) levels.removeIf(dim::equals);
-        if (!levels.isEmpty()) next(rows, levels.size() > 1 ? "Other dimensions" : "Other dimension", kw).t(String.join(", ", levels), Paint.sub(), vw);
+        String at = lvl != null ? lvl.dimension().identifier().toString() : dim;
+        int kw = kw(ServerInfoScreen.Page.WORLD), gap = kvGap(), vw = w - kw;
+        List<Doc.Line> rows = new ArrayList<>();
+        if (levels.isEmpty()) {
+            Doc.Line h = title(d, "World");
+            if (dim != null) {
+                sum(h, "You are in ", Paint.dim(), 0);
+                sum(h, dim, Paint.sub(), w - h.cur);
+            }
+        } else {
+            worlds(d, levels, at, w);
+            if (at != null) next(rows, "You are in", kw).t(at, Paint.sub(), vw);
+        }
+        mapRow(rows, at, kw, gap, w);
         if (lvl != null) {
             next(rows, "Difficulty", kw).t(lvl.getDifficulty().getDisplayName().getString(), Paint.sub(), vw);
-            next(rows, "Day", kw).t(String.valueOf(lvl.getGameTime() / 24000L), Paint.sub());
+            next(rows, "Day", kw).t(String.valueOf(lvl.getOverworldClockTime() / 24000L), Paint.sub());
+            coordspoof(rows, kw, vw);
         }
         String tps = fmtTps();
         if (tps != null) next(rows, "Tick rate", kw).t(tps, Paint.sub());
@@ -1896,6 +2288,18 @@ final class ServerPages {
             next(rows, "Simulation distance", kw).t(WorldInfo.simulationDistance + " chunks", Paint.sub());
             next(rows, "Hardcore", kw).t(WorldInfo.hardcore ? "On" : "Off", Paint.sub());
             next(rows, "Secure chat", kw).t(WorldInfo.secureChat ? "On" : "Off", Paint.sub());
+            next(rows, "Chat reports", kw).t(chatReportsValue(), Paint.sub(), vw).last().tip(List.of(Paint.c("Chat reports"),
+                    Paint.c(WorldInfo.chatUnsigned ? "Player chat arrives without signatures, so it cannot be reported (No Chat Reports / FreedomChat)."
+                            : WorldInfo.chatSigned ? "Player chat arrives signed, so Mojang chat reporting works."
+                            : "No player chat seen yet on this server."),
+                    Paint.c(WorldInfo.secureChat ? "The server enforces secure chat." : "The server does not enforce secure chat.")));
+            ChatWatch.Format format = ChatWatch.format();
+            next(rows, "Chat format", kw).t(format == ChatWatch.Format.PLUGIN ? "Changed by a plugin" : format == ChatWatch.Format.VANILLA ? "Vanilla" : "Unknown, no player chat seen yet",
+                    format == ChatWatch.Format.UNKNOWN ? Paint.dim() : Paint.sub(), vw).last().tip(List.of(Paint.c("Chat format"), Paint.c(switch (format) {
+                case PLUGIN -> "Paper marked a player message as rewritten, so a chat plugin runs here. The mark does not say which one.";
+                case VANILLA -> "Player messages arrive in the vanilla format.";
+                default -> "It shows as soon as a player writes. Plugins that resend chat as server messages leave no mark.";
+            })));
         }
         List<String> packs;
         synchronized (VersionKeeper.knownPacks) { packs = new ArrayList<>(VersionKeeper.knownPacks); }
@@ -1930,13 +2334,243 @@ final class ServerPages {
         }
         if (rows.isEmpty()) return;
         boolean va = Paint.vanilla();
+        if (levels.isEmpty()) gapTo(d, va ? 38 : t6(24, 34, 32, 36, 40, 28));
+        if (va) d.add(new Doc.Sep(2, 0, Doc.RULE));
+        for (Doc.Line r : rows) d.add(r);
+        if (va) d.add(new Doc.Sep(2, 0, Doc.RULE_F));
+    }
+
+    private static final int MAX_WORLD_ROWS = 40;
+
+    private static void worlds(Doc d, List<String> levels, String at, int w) {
+        List<WorldNames.World> worlds = new ArrayList<>(WorldNames.group(levels));
+        Changes.Since since = Changes.current();
+        Changes.Change changed = since == null ? null : since.of(Changes.Kind.WORLDS);
+        Set<String> added = changed == null || since.before().levels().size() >= LogModel.MAX_LIST ? Set.of() : Set.copyOf(changed.added());
+        worlds.sort(Comparator.comparing((WorldNames.World x) -> x.known() == null));
+        Doc.Line h = title(d, "Worlds on this server");
+        sum(h, levels.size() == 1 ? "1" : levels.size() + ", also the ones you cannot enter", Paint.dim(), Math.max(20, w - h.cur));
+        gapTo(d, t6(22, 30, 28, 34, 36, 28));
+        int iw = Paint.iconW(Paint.WORLD), rh = Paint.vanilla() ? 20 : 18, shown = Math.min(worlds.size(), MAX_WORLD_ROWS);
+        int px = Math.max(110, sx(180, w));
+        for (WorldNames.World x : worlds.subList(0, shown)) {
+            boolean here = at != null && x.ids().contains(at), fresh = x.ids().stream().anyMatch(added::contains);
+            int in = here ? 14 : 8, nx = in + (iw > 0 ? iw + 6 : 0);
+            String with = x.with(), right = x.known() == null ? with : with.isEmpty() ? x.known().kind() : x.known().kind() + ", " + with;
+            if (fresh) right = "new since " + day(since.at());
+            int rw = right.isEmpty() ? 0 : Math.min(Paint.w(Paint.c(right)), w / 3), rx = w - 10 - rw;
+            Doc.Line l = new Doc.Line(rh);
+            if (iw > 0) l.icon(in, Paint.WORLD, here ? Paint.acc() : Paint.dim());
+            l.text(nx, x.name(), here ? Paint.acc() : Paint.text(), Math.max(20, (x.known() == null ? rx : px) - 8 - nx));
+            if (x.known() != null && rx - 8 - px > 60) {
+                l.at(px).t("probably ", Paint.dim()).t(x.known().plugin(), Paint.text(), Math.max(20, rx - 8 - l.cur));
+            }
+            if (rw > 0) l.text(rx, right, fresh ? Paint.green() : x.known() != null ? Paint.sub() : Paint.dim(), rw);
+            List<Component> tip = new ArrayList<>();
+            for (String id : x.ids()) tip.add(Paint.c(id));
+            if (here) tip.add(Paint.c("You are here"));
+            if (x.known() != null) tip.add(Paint.c("Probably " + x.known().plugin() + ", its worlds are usually named like this"));
+            if (fresh) tip.add(Paint.c("It was not here on your last visit"));
+            l.tip(tip);
+            Doc.Box row = new Doc.Box(rh);
+            row.put(new Tile(rh, here), 0, 0, w);
+            row.put(l, 0, 0, w);
+            d.add(row);
+            d.add(new Doc.Gap(4));
+        }
+        if (worlds.size() > shown) {
+            List<Component> tip = new ArrayList<>();
+            for (WorldNames.World x : worlds.subList(shown, Math.min(worlds.size(), shown + 30))) tip.add(Paint.c(x.name()));
+            Doc.Line more = new Doc.Line(12).text(0, (worlds.size() - shown) + " more", Paint.dim());
+            more.tip(tip);
+            d.add(more);
+        }
+        d.add(new Doc.Sep(12, 5, HontunTheme.smog() ? Doc.FADE : Doc.RULE));
+        generator(d, w);
+        d.add(new Doc.Sep(12, 5, HontunTheme.smog() ? Doc.FADE : Doc.RULE));
+    }
+
+    private static Registry<?> biomesOf;
+    private static Map<String, Integer> biomes = Map.of();
+
+    private static Map<String, Integer> customBiomes() {
+        var lvl = mc().level;
+        if (lvl == null) return Map.of();
+        try {
+            Registry<?> registry = lvl.registryAccess().lookupOrThrow(Registries.BIOME);
+            if (registry != biomesOf) {
+                Map<String, Integer> out = new java.util.TreeMap<>();
+                for (Identifier id : registry.keySet()) {
+                    String ns = id.getNamespace();
+                    if (!ns.equals("minecraft") && (out.size() < 256 || out.containsKey(ns))) out.merge(ns, 1, Integer::sum);
+                }
+                biomes = out;
+                biomesOf = registry;
+            }
+            return biomes;
+        } catch (Throwable t) {
+            return Map.of();
+        }
+    }
+
+    private static void generator(Doc d, int w) {
+        Map<String, Integer> custom = customBiomes();
+        int kx = Math.max(sx(92, w), Paint.w(Paint.c("Generator")) + 10), total = 0;
+        List<String> named = new ArrayList<>(), spaces = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : custom.entrySet()) {
+            total += e.getValue();
+            String pack = PluginNames.dataPack(e.getKey());
+            if (pack == null) spaces.add(e.getKey());
+            else if (!named.contains(pack)) named.add(pack);
+        }
+        String biome = null;
+        try {
+            if (mc().level != null && mc().player != null) biome = mc().level.getBiome(mc().player.blockPosition()).unwrapKey().map(k -> k.identifier().getPath()).orElse(null);
+        } catch (Throwable ignored) {
+        }
+        Doc.Line g = new Doc.Line(14).text(0, "Generator", Paint.dim()).at(kx);
+        if (!named.isEmpty()) g.t(String.join(", ", named), Paint.acc(), Math.max(40, w / 3)).sp(10);
+        else g.t(spaces.isEmpty() ? "Unknown" : "Custom biomes", spaces.isEmpty() ? Paint.sub() : Paint.acc()).sp(10);
+        String text = total == 0 ? "all biomes are vanilla" : plural(total, "custom biome", "custom biomes") + (named.isEmpty() ? " from " + String.join(", ", spaces.subList(0, Math.min(3, spaces.size()))) : "");
+        g.t(text + (biome == null ? "" : ", you are in "), Paint.sub(), Math.max(20, w - g.cur));
+        if (biome != null && w - g.cur > 20) g.t(biome, Paint.text(), w - g.cur);
+        if (total > 0) {
+            List<Component> tip = new ArrayList<>(List.of(Paint.c("Biomes the server added")));
+            int n = 0;
+            for (Map.Entry<String, Integer> e : custom.entrySet()) if (n++ < 20) tip.add(Paint.c(e.getKey() + ": " + e.getValue()));
+            g.tip(tip);
+        }
+        d.add(g);
+        if (total == 0) return;
+        d.add(new Doc.Line(14).text(0, "Seed map", Paint.dim()).text(kx, named.isEmpty() ? "Biomes are custom, the map from the seed may not match"
+                : "Terrain is custom, structures from the seed may not match", Paint.yellow(), Math.max(20, w - kx)));
+    }
+
+    private static void mapRow(List<Doc.Line> rows, String world, int kw, int gap, int w) {
+        String id = WorldIds.of(world);
+        if (id == null) return;
+        Changes.MapTale tale = Changes.map(world, id);
+        Doc.Line l = next(rows, "Map ID", kw).t(id, Paint.sub(), Math.max(20, (w - kw) / 2));
+        l.last().tip(List.of(Paint.c("Map ID"), Paint.c("The server sends it to map mods, so each world keeps its own map."), Paint.c("The same ID on two servers usually means the same world.")));
+        if (tale.same() != null) {
+            String name = tale.same().knownName();
+            l.sp(gap + 4).t("Same map as " + (name.isEmpty() ? tale.same().label() : name), Paint.acc(), Math.max(20, w - l.cur - gap - 4));
+        }
+        if (tale.newSince() > 0L && w - l.cur > 40) l.sp(gap + 4).t("New map since " + day(tale.newSince()), Paint.green(), Math.max(20, w - l.cur - gap - 4));
+    }
+
+    private static int toneCol(Defenses.Tone t) {
+        return switch (t) {
+            case GOOD -> Paint.green();
+            case WARN -> Paint.yellow();
+            case BAD -> Paint.red();
+            default -> Paint.sub();
+        };
+    }
+
+    private static void seedWorldSeedRow(ServerInfoScreen s, List<Doc.Line> rows, int kw, int gap, int vw) {
+        SeedInfo.CrackState cs = SeedInfo.stateHere();
+        SeedMemory.Known known = SeedMemory.now();
+        String label = switch (cs) {
+            case VERIFIED, FULL -> "verified";
+            case UNVERIFIED -> "unverified";
+            case SPOOFED -> "spoofed";
+            case RUNNING -> "computing, " + percent(SeedInfo.crackProgress(), SeedInfo.crackTotal());
+            case NARROWED -> "narrowed " + SeedInfo.narrowedCount();
+            case FAILED -> "failed";
+            default -> SeedInfo.hashedPresent() ? "not cracked" : "waiting for seed";
+        };
+        int tone = switch (cs) {
+            case VERIFIED, FULL -> toneCol(Defenses.Tone.GOOD);
+            case SPOOFED, FAILED -> toneCol(Defenses.Tone.BAD);
+            case UNVERIFIED, NARROWED -> toneCol(Defenses.Tone.WARN);
+            default -> Paint.sub();
+        };
+        if (known != null) {
+            String seed = String.valueOf(known.seed());
+            label = (known.verified() ? "verified, " : "probably, ") + known.when();
+            List<Component> tip = List.of(Paint.c("World seed"), Paint.c(seed), Paint.c(label), Paint.c("Click to copy"));
+            Doc.Line sl = next(rows, "World seed", kw).t(seed, known.verified() ? Paint.green() : Paint.yellow());
+            sl.last().on(() -> s.copy(seed)).key(seed).tip(tip);
+            sl.sp(gap).i(Paint.COPY, Paint.dim());
+            sl.last().on(() -> s.copy(seed)).key(seed).tip(tip);
+            sl.sp(gap).t("(" + label + ")", Paint.dim());
+        } else {
+            Doc.Line l = next(rows, "World seed", kw).t(label, tone, vw);
+            l.last().tip(List.of(Paint.c("World seed"), Paint.c(cs != SeedInfo.crackState() || SeedInfo.crackDetail().isEmpty() ? label : SeedInfo.crackDetail())));
+            boolean run = SeedSolver.INSTANCE.running();
+            if (!run && !SeedMemory.ready()) return;
+            linkT(l.sp(gap + 4), run ? "Stop" : "Compute", () -> {
+                if (run) {
+                    SeedSolver.INSTANCE.cancelAll();
+                    SeedInfo.setCrackState(SeedInfo.CrackState.IDLE, "");
+                } else SeedSolver.INSTANCE.start();
+                s.rebuild();
+            });
+            l.last().tip(List.of(Paint.c(run ? "Stop computing the seed" : "Compute the seed from bedrock"), Paint.c("It uses half of your processor and can take a long time."),
+                    Paint.c("The result is saved for this server.")));
+        }
+    }
+
+    private static String percent(long done, long total) {
+        return total <= 0L ? "0%" : String.format(Locale.ROOT, "%.1f%%", 100d * Math.min(done, total) / total);
+    }
+
+    private static void seedBedrockRow(List<Doc.Line> rows, int band, int kw, int vw) {
+        if (SeedInfo.cols(band) < 256) return;
+        Defenses.Verdict v = Defenses.bedrock(band);
+        next(rows, Defenses.label(band) + " bedrock", kw).t(v.label(), toneCol(v.tone()), vw)
+                .last().tip(List.of(Paint.c(Defenses.label(band) + " bedrock"), Paint.c(v.detail())));
+    }
+
+    private static void seed(ServerInfoScreen s, Doc d, int w) {
+        Defenses.Verdict prot = Defenses.protection();
+        Doc.Line h = title(d, "Seed");
+        sum(h, "Protection: ", Paint.dim(), 0);
+        sum(h, prot.label(), toneCol(prot.tone()), w - h.cur);
+        int kw = kw(ServerInfoScreen.Page.SEED), gap = kvGap(), vw = w - kw;
+        List<Doc.Line> rows = new ArrayList<>();
+
+        next(rows, "Protection", kw).t(prot.label(), toneCol(prot.tone()), vw)
+                .last().tip(List.of(Paint.c("Seed protection"), Paint.c(prot.detail())));
+
+        Defenses.Verdict hv = Defenses.hashed();
+        if (SeedInfo.hashedPresent() && SeedInfo.hashedSeed() != 0L) {
+            String seed = String.valueOf(SeedInfo.hashedSeed());
+            List<Component> tip = List.of(Paint.c("Hashed seed"), Paint.c(seed), Paint.c(hv.detail()), Paint.c("Click to copy"));
+            Doc.Line sl = next(rows, "Hashed seed", kw).t(seed, toneCol(hv.tone()));
+            sl.last().on(() -> s.copy(seed)).key(seed).tip(tip);
+            sl.sp(gap).i(Paint.COPY, Paint.dim());
+            sl.last().on(() -> s.copy(seed)).key(seed).tip(tip);
+            sl.sp(gap).t("(" + hv.label() + ")", Paint.dim());
+        } else {
+            next(rows, "Hashed seed", kw).t(hv.label(), toneCol(hv.tone()), vw)
+                    .last().tip(List.of(Paint.c("Hashed seed"), Paint.c(hv.detail())));
+        }
+
+        seedBedrockRow(rows, SeedInfo.OW_FLOOR, kw, vw);
+        seedBedrockRow(rows, SeedInfo.NETHER_FLOOR, kw, vw);
+        seedBedrockRow(rows, SeedInfo.NETHER_ROOF, kw, vw);
+
+        seedWorldSeedRow(s, rows, kw, gap, vw);
+
+        if (SeedInfo.chunksSampled() > 0) next(rows, "Chunks sampled", kw).t(String.valueOf(SeedInfo.chunksSampled()), Paint.sub());
+
+        boolean cp = cz.honzasik.hontun.seed.SeedCollector.INSTANCE.paused();
+        next(rows, "Collector", kw).t(cp ? "paused" : "active", cp ? Paint.dim() : Paint.sub());
+
+        boolean va = Paint.vanilla();
         gapTo(d, va ? 38 : t6(24, 34, 32, 36, 40, 28));
         if (va) d.add(new Doc.Sep(2, 0, Doc.RULE));
         for (Doc.Line r : rows) d.add(r);
         if (va) d.add(new Doc.Sep(2, 0, Doc.RULE_F));
     }
 
-    private record Node(String role, String name, List<String> lines) {}
+    private record Node(String role, String name, List<String> lines, List<String> plugins) {
+        Node(String role, String name, List<String> lines) {
+            this(role, name, lines, List.of());
+        }
+    }
 
     private static void connection(ServerInfoScreen s, Doc d, int w) {
         ServerData sd = mc().getCurrentServer();
@@ -1944,6 +2578,8 @@ final class ServerPages {
         RealVersion.Report rep = report();
         RealVersion.Result rr = rep != null ? rep.result() : null;
         String proxy = r != null && r.proxy() != null && !r.proxy().isBlank() ? r.proxy().strip() : null;
+        ProxySigns.Info behind = r != null ? r.proxyInfo() : null;
+        boolean guessed = proxy != null && behind != null && !behind.sure();
         Doc.Line th = title(d, "Connection");
         sum(th, "How your client reaches the server", Paint.dim(), w - th.cur);
 
@@ -1953,10 +2589,14 @@ final class ServerPages {
                 SharedConstants.getCurrentVersion().name() + (rr != null && rr.translated() && through != null ? " through " + through : " client"),
                 "Speaks protocol " + ServerSoftware.nativeProtocol())));
         String[] hops = proxy != null ? proxy.split(" \\+ ") : new String[0];
+        List<String> onProxy = new ArrayList<>();
+        for (String p : PluginFinds.plugins()) if (PluginFinds.proxy(p)) onProxy.add(p);
         for (int i = 0; i < hops.length; i++) {
-            nodes.add(new Node("Proxy", cap(hops[i]), i == 0 ? List.of("At least " + plural(hops.length, "hop", "hops")) : List.of()));
+            nodes.add(new Node("Proxy", cap(hops[i]), i == 0 ? List.of(guessed ? "Probably" : "At least " + plural(hops.length, "hop", "hops")) : List.of(), i == 0 ? onProxy : List.of()));
         }
         List<String> bl = new ArrayList<>();
+        String place = place(proxy != null);
+        if (!place.isEmpty()) bl.add(place);
         if (rr != null && rr.method() != null && !rr.method().isBlank() && rr.range() != null && !rr.range().isBlank()) {
             bl.add("Real version " + rr.range().strip());
         }
@@ -1986,16 +2626,20 @@ final class ServerPages {
             int ps = t6(10, 10, 10, 10, 12, 12), pw = ps + Paint.w(Paint.c(pl)) + gap + Paint.w(Paint.c(pn));
             next(facts, "Server list", kw).t(ver, Paint.sub(), Math.max(20, w - kw - pw)).sp(ps).t(pl, Paint.dim()).sp(gap).t(pn, Paint.sub());
         }
-        int fy = t6(ry + 74, Math.max(102, ry + rb.h + 14), 104, 112, 110, 108);
-        gapTo(d, fy);
+        int fy = Math.max(ry + rb.h + 6, t6(ry + 74, Math.max(102, ry + rb.h + 14), 104, 112, 110, 108));
+        if (network(d, w, proxy)) d.add(new Doc.Gap(10));
+        else gapTo(d, fy);
         for (Doc.Line l : facts) d.add(l);
         if (!facts.isEmpty()) edge(d, facts.getFirst(), facts.getLast());
 
         d.add(new Doc.Gap(13));
         int hy = height(d.full) + 1;
         Doc.Line ph = head("Proxy");
-        List<ServerSoftware.Evidence> sig = proxy != null ? proxySignals(r, proxy) : List.of();
+        List<ServerSoftware.Evidence> sig = new ArrayList<>();
+        if (proxy != null && !guessed) sig.addAll(proxySignals(r, proxy));
+        List<ProxySigns.Sign> signs = behind == null || proxy != null && !guessed ? List.of() : behind.signs();
         if (proxy == null) sum(ph, "None detected", Paint.sub(), 0);
+        else if (guessed) sum(ph, plural(signs.size(), "sign", "signs"), Paint.dim(), 0);
         else if (!sig.isEmpty()) sum(ph, plural(sig.size(), "signal", "signals"), Paint.dim(), 0);
         d.add(ph);
         int y;
@@ -2003,8 +2647,29 @@ final class ServerPages {
             gapTo(d, hy + t6(22, 18, 20, 20, 20, 18));
             proxyRows(d, r, sig, w);
             y = height(d.full) + 10;
+        } else if (!signs.isEmpty()) {
+            gapTo(d, hy + t6(20, 16, 18, 18, 18, 16));
+            if (guessed) {
+                d.add(bandValue(cap(proxy), null, w));
+                d.add(new Doc.Gap(4));
+                Doc.Line q = new Doc.Line(12).at(0).m(2).sp(Paint.meterGap()).t("Probably", Paint.yellow()).sp(8);
+                q.t("the brand is hidden, these signs gave it away", Paint.dim(), Math.max(20, w - q.cur));
+                d.add(q);
+            } else {
+                d.add(new Doc.Line(12).text(0, signs.size() == 1 ? "One sign points to a proxy, that is not enough to be sure" : "Some signs point to a proxy, they are not enough to be sure", Paint.dim(), w));
+            }
+            d.add(new Doc.Gap(5));
+            signRows(d, signs, w);
+            y = height(d.full) + 10;
         } else {
             y = hy + (proxy == null ? t6(22, 20, 20, 20, 20, 18) : t6(22, 18, 20, 20, 20, 18));
+        }
+        if (behind != null && behind.kept()) {
+            gapTo(d, y);
+            Doc.Line k = new Doc.Line(12).at(0).t("Known since ", Paint.dim()).t(behind.sinceLabel(), Paint.sub())
+                    .t(", kept after the switch to ", Paint.dim());
+            d.add(k.t(behind.nowLabel(), Paint.sub(), Math.max(20, w - k.cur)));
+            y = height(d.full) + 6;
         }
         gapTo(d, y);
         Doc.Note pn = Doc.note(proxy != null
@@ -2020,11 +2685,120 @@ final class ServerPages {
         querySection(d, w, kw);
     }
 
+    private static String place(boolean proxied) {
+        HopTracker.Hop hop = HopTracker.current();
+        String said = hop == null ? null : NetworkServers.name(hop.number());
+        if (said != null) return said;
+        LogModel.ServerEntry e = Changes.entry();
+        if (e == null || e.index <= 0) return "";
+        return proxied || hop != null && hop.number() > 1 ? e.label() : "";
+    }
+
+    private static String span(long ms) {
+        long s = Math.max(0L, ms / 1000L);
+        return s >= 3600 ? String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
+    }
+
+    private static boolean network(Doc d, int w, String proxy) {
+        LogModel.View view = Changes.view();
+        LogModel.Visit visit = view == null ? null : view.lastVisit();
+        List<LogModel.Hop> hops = visit == null || !visit.open ? List.of() : visit.hops;
+        NetworkServers.want();
+        List<String> servers = NetworkServers.servers();
+        if (hops.isEmpty() || hops.size() < 2 && proxy == null && servers.isEmpty()) return false;
+        int kind = HontunTheme.smog() ? Doc.FADE : Doc.RULE;
+        d.add(new Doc.Sep(12, 5, kind));
+        visit(d, w, view, hops);
+        if (servers.isEmpty()) {
+            d.add(new Doc.Sep(12, 5, kind));
+            return true;
+        }
+        d.add(new Doc.Sep(12, 5, kind));
+        Doc.Line h = head(proxy == null ? "Servers in /server" : "Servers behind the proxy");
+        int all = servers.size() + NetworkServers.more();
+        sum(h, all + ", from the /server suggestions", Paint.dim(), Math.max(20, w - h.cur));
+        d.add(h);
+        d.add(new Doc.Gap(6));
+        HopTracker.Hop at = HopTracker.current();
+        String here = at == null ? null : NetworkServers.name(at.number());
+        int cols = w >= 450 ? 3 : w >= 280 ? 2 : 1, cw = (w - 6 * (cols - 1)) / cols, ch = 31;
+        int shown = Math.min(servers.size(), 60);
+        for (int i = 0; i < shown; i += cols) {
+            Doc.Box row = new Doc.Box(ch);
+            for (int c = 0; c < cols && i + c < shown; c++) {
+                String name = servers.get(i + c);
+                boolean on = name.equalsIgnoreCase(here);
+                LogModel.ServerEntry e = on ? Changes.entry() : null;
+                for (LogModel.ServerEntry x : view.servers()) {
+                    if (!on && name.equalsIgnoreCase(x.knownName()) && (e == null || x.lastSeen > e.lastSeen)) e = x;
+                }
+                String software = e == null || !LogModel.softwareKnown(e.software) ? "" : e.version.isEmpty() ? e.software : e.software + " " + e.version;
+                int in = on ? 12 : 9, right = cw - 9, sw = software.isEmpty() ? 0 : Math.min(Paint.w(Paint.c(software)), cw / 2);
+                Doc.Line l = new Doc.Line(ch);
+                l.text(in, name, on ? Paint.acc() : e != null ? Paint.text() : Paint.dim(), Math.max(20, right - in - (sw > 0 ? sw + 8 : 0))).last().dy(5);
+                if (sw > 0) l.text(right - sw, software, Paint.sub(), sw).last().dy(5);
+                l.text(in, on ? "you are here" : e != null ? "visited " + day(e.lastSeen) : "no known visit", Paint.dim(), right - in).last().dy(17);
+                List<Component> tip = new ArrayList<>(List.of(Paint.c(name)));
+                if (e != null) tip.add(Paint.c(e.label() + " in your history"));
+                else tip.add(Paint.c("The proxy named it. Hontun links a name to a visit only when the proxy says where you are, for example after /server."));
+                l.tip(tip);
+                int cx = c * (cw + 6);
+                row.put(new Tile(ch, on), cx, 0, cw);
+                row.put(l, cx, 0, cw);
+            }
+            d.add(row);
+            d.add(new Doc.Gap(5));
+        }
+        if (all > shown) d.add(new Doc.Line(12).text(0, (all - shown) + " more", Paint.dim()));
+        return true;
+    }
+
+    private static void visit(Doc d, int w, LogModel.View view, List<LogModel.Hop> hops) {
+        Component label = Paint.c("This visit");
+        int kx = Math.max(sx(100, w), Paint.w(label) + 12), arrow = Paint.iconW(Paint.RIGHT);
+        int last = hops.size() - 1, from = last, room = w - kx - (last > 0 ? 40 : 0);
+        String[] names = new String[hops.size()], times = new String[hops.size()];
+        for (int i = last; i >= 0; i--) {
+            LogModel.Hop hop = hops.get(i);
+            LogModel.ServerEntry e = view.server(hop.server());
+            String said = NetworkServers.name(i + 1);
+            names[i] = said != null ? said : e == null ? "Unknown server" : e.label();
+            if (names[i].length() > 24) names[i] = names[i].substring(0, 23) + "…";
+            times[i] = i == last ? "now" : span(hops.get(i + 1).at() - hop.at());
+            int need = Paint.pillWidth(Paint.c(names[i]), i == last ? Paint.ACC : Paint.NORMAL, -1) + 5 + Paint.w(Paint.c(times[i])) + (i < last ? 8 + arrow + 5 : 0);
+            if (i < last && need > room) break;
+            room -= need;
+            from = i;
+        }
+        Doc.Line l = new Doc.Line(14).text(0, "This visit", Paint.text()).at(kx);
+        if (from > 0) {
+            List<Component> tip = new ArrayList<>(List.of(Paint.c("Earlier in this visit")));
+            for (int i = Math.max(0, from - 20); i < from; i++) {
+                LogModel.ServerEntry e = view.server(hops.get(i).server());
+                String said = NetworkServers.name(i + 1);
+                tip.add(Paint.c((said != null ? said : e == null ? "Unknown server" : e.label()) + ", " + span(hops.get(i + 1).at() - hops.get(i).at())));
+            }
+            l.t("+" + from, Paint.dim()).last().tip(tip);
+            l.sp(8);
+        }
+        for (int i = from; i <= last; i++) {
+            if (i > from || from > 0) {
+                if (arrow > 0) l.i(Paint.RIGHT, Paint.dim()).sp(5);
+                else l.t(">", Paint.dim()).sp(5);
+            }
+            l.p(names[i], i == last ? Paint.ACC : Paint.NORMAL, -1).sp(5).t(times[i], Paint.dim()).sp(8);
+            if (i == last) l.last().tip(List.of(Paint.c("Here for " + span(System.currentTimeMillis() - hops.get(i).at()))));
+        }
+        d.add(l);
+    }
+
     private static void packSection(ServerInfoScreen s, Doc d, int w, int kw, String proxy) {
         int rpy = height(d.full) + 1;
         List<ResourcePackInfo.Pack> packs = packs(proxy);
         Doc.Line rh = head("Resource pack");
+        String since = packs.size() == 1 ? PackPages.since(packs.getFirst()) : "";
         sum(rh, packSummary(packs), Paint.sub(), 0);
+        if (!since.isEmpty()) sum(rh.sp(8), since, Paint.dim(), w - rh.cur);
         d.add(rh);
         if (packs.isEmpty() && !ResourcePackInfo.present) return;
         gapTo(d, rpy + t6(20, 20, 17, 20, 17, 18));
@@ -2040,6 +2814,8 @@ final class ServerPages {
                 Doc.Line pl = new Doc.Line(10).text(0, name, Paint.text());
                 pl.at(Paint.w(Paint.c(name)) + 6);
                 sum(pl, (p.required() ? "Required" : "Optional") + (p.popped() ? ", removed" : ""), Paint.dim(), 0);
+                String changed = PackPages.since(p);
+                if (!changed.isEmpty()) sum(pl.sp(8), changed, Paint.dim(), w - pl.cur);
                 d.add(pl);
                 d.add(new Doc.Gap(t6(6, 6, 5, 6, 5, 4)));
             }
@@ -2117,6 +2893,7 @@ final class ServerPages {
 
     private static void packRows(ServerInfoScreen s, Doc d, int w, int kw, String packUrl, String hash, String prompt, ResourcePackInfo.Pack p) {
         int gap = kvGap();
+        boolean timed = p != null && PackPages.changes(s, d, w, p);
         List<Doc.Line> rp = new ArrayList<>();
         String url = packUrl != null && !packUrl.isBlank() ? packUrl : null;
         Doc.Line ul = next(rp, "URL", kw);
@@ -2147,8 +2924,82 @@ final class ServerPages {
             String loaded = packLoaded(p);
             next(rp, "Loaded", kw).t(loaded, Paint.sub(), w - kw).last().tip(List.of(Paint.c(cap(loaded)), Paint.c(cap(packSent(p)))));
         }
+        if (!timed && PackPages.timed(p)) PackPages.timeRow(next(rp, "Load time", kw), w, p);
+        packScanRows(s, rp, w, kw, url, hash, p);
         for (Doc.Line l : rp) d.add(l);
         edge(d, rp.getFirst(), rp.getLast());
+    }
+
+    private static void packScanRows(ServerInfoScreen s, List<Doc.Line> rp, int w, int kw, String url, String hash, ResourcePackInfo.Pack p) {
+        PackScan.Result sc = scan(url, hash);
+        if (sc == null) {
+            if (url != null && p != null) PackPages.checkRow(s, next(rp, "Inspect", kw), w, p, "not downloaded yet", null);
+            return;
+        }
+        if (sc.state() == PackScan.State.QUEUED || sc.state() == PackScan.State.DOWNLOADING) {
+            next(rp, "Inspect", kw).t("scanning the pack", Paint.dim(), w - kw);
+            return;
+        }
+        if (sc.state() == PackScan.State.FAILED) {
+            boolean read = sc.localPath() != null;
+            PackPages.checkRow(s, next(rp, "Inspect", kw), w, p, read ? "could not read it" : "could not download",
+                List.of(Paint.c(read ? "Hontun could not read the pack" : "Hontun could not download the pack to inspect it"), Paint.c(cap(PackScan.shown(sc.error())))));
+            return;
+        }
+        String plugin = sc.plugin() == null || sc.plugin().isBlank() ? "Not a known pack plugin" : sc.plugin();
+        Doc.Line pg = next(rp, "Plugin", kw).t(plugin, Paint.sub(), w - kw);
+        if (!sc.namespaces().isEmpty()) {
+            List<Component> tip = new ArrayList<>();
+            tip.add(Paint.c("Namespaces in the pack"));
+            for (int i = 0; i < Math.min(20, sc.namespaces().size()); i++) tip.add(Paint.c(sc.namespaces().get(i)));
+            pg.last().tip(tip);
+        }
+        if (!sc.info().parts().isEmpty()) PackPages.parts(next(rp, "Contents", kw), w, sc);
+        if (p != null && sc.localPath() != null && !sc.localPath().isBlank()) PackPages.browseRow(s, next(rp, "Browse", kw), w, p);
+        if (!sc.info().description().isEmpty()) next(rp, "Description", kw).t(sc.info().description(), Paint.sub(), w - kw);
+        String made = PackWords.madeFor(sc.info().formatMin(), sc.info().formatMax());
+        if (!made.isEmpty()) {
+            int min = sc.info().formatMin(), max = sc.info().formatMax();
+            next(rp, "Made for", kw).t(made, Paint.sub(), w - kw).last()
+                .tip(List.of(Paint.c(made), Paint.c(max > min ? "Pack formats " + min + " to " + max : "Pack format " + min)));
+        }
+        if (PackPages.older(p)) PackPages.olderRow(s, next(rp, "Last changed", kw), w, p);
+        if (sc.wrongHash()) {
+            next(rp, "Hash", kw).t("Does not match, the game will not load it", Paint.yellow(), w - kw).last()
+                .tip(List.of(Paint.c("The file is not the one the server announced"), Paint.c("Its SHA-1 is " + sc.info().sha1())));
+        }
+        if (sc.warning()) {
+            Doc.Line wl = next(rp, "Exploit", kw).t("Yes", Paint.red(), w - kw);
+            List<Component> tip = new ArrayList<>();
+            tip.add(Paint.c("This pack looks malicious"));
+            for (String warn : sc.warnings()) tip.add(Paint.c("- " + cap(warn)));
+            wl.last().tip(tip);
+        } else {
+            next(rp, "Exploit", kw).t("No", Paint.sub(), w - kw);
+        }
+        String path = sc.localPath();
+        if (path != null && !path.isBlank()) {
+            Doc.Line sv = next(rp, "Saved", kw).t(sc.size() > 0 ? bytes(sc.size()) : "yes", Paint.sub());
+            List<Component> tip = List.of(Paint.c("Saved to " + path), Paint.c("Click to open the folder"));
+            int iw = Paint.iconW(Paint.FOLDER);
+            if (iw > 0) sv.sp(kvGap()).i(Paint.FOLDER, Paint.dim());
+            sv.last().on(() -> PackScan.openFolder(Path.of(path))).key(path).tip(tip);
+        }
+    }
+
+    private static PackScan.Result scan(String url, String hash) {
+        try {
+            return PackScan.get(url, hash);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String bytes(long n) {
+        if (n < 1024L) return n + " B";
+        if (n < 1024L * 1024L) return String.format(Locale.ROOT, "%.1f KB", n / 1024.0);
+        if (n < 1024L * 1024L * 1024L) return String.format(Locale.ROOT, "%.1f MB", n / (1024.0 * 1024.0));
+        return String.format(Locale.ROOT, "%.1f GB", n / (1024.0 * 1024.0 * 1024.0));
     }
 
     private static String packSeconds(long ms) {
@@ -2189,7 +3040,7 @@ final class ServerPages {
             xs[i] = n > 1 ? Math.round(i * (w - dot) / (float) (n - 1)) : 0;
             kind[i] = i == 0 ? 0 : i == n - 1 ? 2 : 1;
             an[i] = kind[i] == 0 ? 0 : kind[i] == 2 ? w : xs[i] + dot / 2f;
-            maxL = Math.max(maxL, nodes.get(i).lines().size());
+            maxL = Math.max(maxL, nodes.get(i).lines().size() + (nodes.get(i).plugins().isEmpty() ? 0 : 1));
         }
         int levels = 2 + maxL;
         Component[][] tx = new Component[n][levels];
@@ -2203,6 +3054,12 @@ final class ServerPages {
             for (int j = 0; j < nd.lines().size(); j++) {
                 tx[i][2 + j] = Paint.c(nd.lines().get(j));
                 cl[i][2 + j] = Paint.sub();
+            }
+            if (!nd.plugins().isEmpty()) {
+                int at = 2 + nd.lines().size();
+                tx[i][at] = Paint.c(Component.empty().append(Component.literal("Plugins: ").withColor(Paint.dim() & 0xFFFFFF))
+                        .append(Component.literal(String.join(", ", nd.plugins())).withColor(Paint.acc() & 0xFFFFFF)));
+                cl[i][at] = Paint.acc();
             }
         }
         for (int lv = 0; lv < levels; lv++) {
@@ -2236,6 +3093,12 @@ final class ServerPages {
                 Doc.Span sp = new Doc.Span(0, c, cl[i][lv], Doc.TEXT).dy(0);
                 if (sw < full) sp.max(sw);
                 Doc.Line l = new Doc.Line(10).add(sp);
+                List<String> plugins = nodes.get(i).plugins();
+                if (!plugins.isEmpty() && lv == 2 + nodes.get(i).lines().size()) {
+                    List<Component> tip = new ArrayList<>(List.of(Paint.c("Plugins on the proxy")));
+                    for (String p : plugins.subList(0, Math.min(plugins.size(), 30))) tip.add(Paint.c(p));
+                    sp.tip(tip);
+                }
                 box.put(l, x, ly, sw);
             }
         }
@@ -2252,12 +3115,14 @@ final class ServerPages {
         }
         List<ServerSoftware.Evidence> out = new ArrayList<>();
         if (r == null || r.evidence() == null) return out;
+        List<String> signs = new ArrayList<>();
+        if (r.proxyInfo() != null) for (ProxySigns.Sign s : r.proxyInfo().signs()) signs.add(ServerSoftware.signDetail(s));
         for (ServerSoftware.Evidence e : r.evidence()) {
             if (e == null || "ping".equals(e.signal())) continue;
             String dt = e.detail() == null ? "" : e.detail();
-            boolean hit = false;
+            boolean hit = signs.contains(dt);
             if (names.isEmpty()) {
-                hit = PROXY_WORD.matcher(dt).find();
+                hit |= PROXY_WORD.matcher(dt).find();
             } else {
                 for (String nm : names) {
                     if (dt.contains(nm)) {
@@ -2271,7 +3136,38 @@ final class ServerPages {
         return out;
     }
 
+    private static void signRows(Doc d, List<ProxySigns.Sign> signs, int w) {
+        boolean m1 = HontunTheme.modern1(), m2 = HontunTheme.modern2();
+        int in = m1 ? 8 : m2 ? 9 : 10, iw = Paint.iconW(Paint.CONNECTION), tx = iw > 0 ? in + iw + 6 : in;
+        Doc.Well well = m1 || m2 ? null : panel();
+        for (int i = 0; i < signs.size(); i++) {
+            ProxySigns.Sign s = signs.get(i);
+            Doc.Line l = new Doc.Line(m2 ? 15 : 18);
+            int tw = Math.min(Paint.w(Paint.c(s.tag())), w / 3), rx = w - in - tw;
+            if (iw > 0) l.icon(in, Paint.CONNECTION, Paint.acc());
+            l.text(tx, s.shown(), Paint.text(), Math.max(20, rx - 8 - tx));
+            l.text(rx, s.tag(), Paint.dim(), tw);
+            if (m1) {
+                l.card = true;
+                d.add(l);
+                continue;
+            }
+            l.rowBg = true;
+            if (m2) {
+                rowCard(d, l);
+                continue;
+            }
+            if (i > 0 && HontunTheme.smog()) {
+                l.ruleTop = true;
+                l.ruleX = 8;
+            }
+            well.inner.add(l);
+        }
+        if (well != null) d.add(close(well));
+    }
+
     private static void proxyRows(Doc d, ServerSoftware.Result r, List<ServerSoftware.Evidence> sig, int w) {
+        Set<String> plugins = pluginSigns(r);
         boolean rules = rowRules();
         int rh = t6(16, 14, 16, 16, 16, 14), mx = t6(10, 9, 8, 9, 10, 8), px = t6(24, 22, 20, 22, 22, 20);
         int dx = t6(86, 96, 88, 96, 92, 104), right = w - t6(10, 12, 10, 10, 12, 10), og = t6(4, 4, 4, 4, 4, 6);
@@ -2287,13 +3183,14 @@ final class ServerPages {
             Doc.Line l = new Doc.Line(rh);
             l.icon(mx, cls == 1 ? Paint.PLUS : cls == 2 ? Paint.MINUS : Paint.DOT, cls == 1 ? Paint.green() : cls == 2 ? Paint.red() : Paint.dim());
             l.pill(px, or(e.signal(), "?"), Paint.NORMAL, -1);
-            Component ot = sm(co ? "config" : "built-in");
-            int ic = co ? Paint.CONFIG : Paint.BUILTIN, iw = Paint.iconW(ic), tw = iw > 0 ? iw + og : 0;
+            boolean plugin = plugins.contains(or(e.detail(), ""));
+            Component ot = sm(plugin ? "plugin" : co ? "config" : "built-in");
+            int ic = plugin ? Paint.PLUGINS : co ? Paint.CONFIG : Paint.BUILTIN, iw = Paint.iconW(ic), tw = iw > 0 ? iw + og : 0;
             int ox = right - Paint.w(ot) - tw;
             l.text(dx, or(e.detail(), ""), Paint.sub(), Math.max(20, ox - 8 - dx));
             if (iw > 0) l.icon(ox, ic, Paint.dim());
             l.add(new Doc.Span(ox + tw, ot, Paint.dim(), Doc.TEXT));
-            Doc.Tip tip = evTip(e, cls);
+            Doc.Tip tip = evTip(e, cls, plugin);
             l.tip = tip;
             for (Doc.Span sp : l.spans) if (sp.clips()) sp.tip(tip);
             l.rowBg = true;
@@ -2317,49 +3214,314 @@ final class ServerPages {
             d.add(Doc.note("The server registered no plugin channels."));
             return;
         }
+        boolean canReg = MCUtil.getPlayNetHandler() != null && !ChannelFetcher.registerable().isEmpty();
+        boolean done = ChannelFetcher.registeredAny();
+        String regLabel = canReg ? "Register" : "Registered";
+        boolean showBtn = canReg || done;
+        int headW = showBtn ? w - btnW(regLabel) - btnGap() : w;
         int sent = 0;
         for (String n : names) if (ChannelPayloads.has(n)) sent++;
-        sum(head, names.size() + " channels, " + sent + " sent data", Paint.dim(), w - head.cur);
-        gapTo(d, blockTop());
-        Set<String> reg;
-        synchronized (ChannelFetcher.REGISTERED) { reg = new LinkedHashSet<>(ChannelFetcher.REGISTERED); }
+        List<String> fromProxy = new ArrayList<>(), fromServer = new ArrayList<>(), fromUnknown = new ArrayList<>();
         for (String n : names) {
-            ChannelPayloads.Payload p = ChannelPayloads.get(n);
-            Doc.Line l = new Doc.Line(13).text(0, n, n.equals(s.channel) ? Paint.acc() : Paint.sub(), w - 200);
-            if (reg.contains(n)) l.pill(w - 190, "registered", Paint.dim());
-            if (p != null) l.pill(w - 110, p.length() + " B" + (p.count() > 1 ? " ×" + p.count() : ""), Paint.acc());
-            if (p != null) l.row(() -> { s.channel = n; s.rebuild(); });
-            l.active = n.equals(s.channel);
-            l.rowBg = true;
-            d.add(l);
+            ChannelOrigin.Channel o = ChannelOrigin.of(n);
+            if (o != null && o.proxy()) fromProxy.add(n);
+            else if (o != null && o.server()) fromServer.add(n);
+            else fromUnknown.add(n);
         }
+        if (fromProxy.isEmpty()) {
+            sum(head, names.size() + " channels, " + sent + " sent data", Paint.dim(), headW - head.cur);
+            gapTo(d, blockTop());
+            spaces(s, d, w, names, false);
+        } else {
+            splitChannels(s, d, w, headW, head, names.size(), fromProxy, fromServer, fromUnknown);
+        }
+        if (showBtn) d.buttons.add(new Doc.Btn(regLabel, head, 0, btnW(regLabel), canReg ? () -> {
+            if (ChannelFetcher.registerServerChannels() > 0) s.rebuild();
+        } : null, Paint.PLUS));
+        if (canReg && !done) note(d, "Register tells the server you support these channels, so their plugins can send you data.");
+        else if (done && ChannelFetcher.registersOnJoin()) note(d, "These channels are registered while you join, so their plugins can send you data.");
+        else if (done) note(d, "You registered these channels. Plugins that only send data at join need register-on-join in Channel Fetcher, then rejoin.");
         if (ChannelPayloads.skipped() > 0) note(d, ChannelPayloads.skipped() + " payloads from channels over the " + ChannelPayloads.limit() + "-channel limit were not kept, their names are in " + Oversize.where(ChannelPayloads.OVERSIZE));
-        ChannelPayloads.Payload sel = s.channel != null ? ChannelPayloads.get(s.channel) : null;
-        if (sel == null) {
-            note(d, sent == 0 ? "No channel has sent data, they are only registered." : "Click a channel that sent data to see it.");
-            return;
-        }
-        d.add(new Doc.Sep(16, 2, Doc.RULE));
-        String json = json(sel.data());
-        List<String> lines = json != null ? List.of(json.split("\n")) : hex(sel.data());
-        String all = String.join("\n", lines);
-        int copyW = Math.max(btnW("Copy"), btnW("Copied")), saveW = btnW("Save to file");
-        String info = sel.length() + " B" + (json != null ? ", JSON" : ", binary");
-        int avail = w - copyW - 6 - saveW - 8 - 6 - Paint.w(Paint.c(info));
-        Doc.Line h = new Doc.Line(12).at(0).t(sel.channel(), Paint.text(), Math.max(40, avail));
-        h.sp(6).t(info, Paint.dim());
+        if (s.channel == null || !ChannelPayloads.has(s.channel)) note(d, sent == 0 ? "No channel has sent data, they are only registered." : "Click a channel that sent data to see it.");
+    }
+
+    private static void splitChannels(ServerInfoScreen s, Doc d, int w, int headW, Doc.Line head, int total, List<String> proxy, List<String> server, List<String> unknown) {
+        sum(head, plural(total, "channel", "channels") + ", ", Paint.dim(), headW - head.cur);
+        sum(head, proxy.size() + " from the proxy", Paint.acc(), Math.max(20, headW - head.cur));
+        if (headW - head.cur > 40) sum(head, ", " + server.size() + " from the server" + (unknown.isEmpty() ? "" : ", " + unknown.size() + " not clear"), Paint.dim(), headW - head.cur);
+        gapTo(d, blockTop());
+        channelBlock(s, d, w, "From the proxy", ProxySigns.channelsWhy(), proxy, Paint.CONNECTION, true);
+        if (!server.isEmpty()) channelBlock(s, d, w, "From the server", "sent by the backend you are on", server, Paint.SOFTWARE, false);
+        if (!unknown.isEmpty()) channelBlock(s, d, w, "Not clear", "the proxy or the server could have sent them", unknown, Paint.QUESTION, false);
+    }
+
+    private static void channelBlock(ServerInfoScreen s, Doc d, int w, String title, String sub, List<String> names, int icon, boolean proxy) {
+        int color = proxy ? Paint.acc() : Paint.sub(), iw = Paint.iconW(icon);
+        Doc.Line h = new Doc.Line(14).at(0);
+        if (iw > 0) h.i(icon, color).sp(5);
+        h.t(title, color).sp(8);
+        if (w - h.cur > 40) h.t(sub, Paint.dim(), w - h.cur);
         d.add(h);
-        byte[] raw = sel.data();
-        String channel = sel.channel();
-        d.buttons.add(new Doc.Btn("Copy", h, 0, copyW, () -> s.copy(all), Paint.COPY));
-        d.buttons.add(new Doc.Btn("Save to file", h, copyW + 6, saveW,
-                () -> s.saveChannel(channel, json != null ? json.getBytes(StandardCharsets.UTF_8) : raw, json != null), Paint.SAVE));
-        d.add(new Doc.Gap(8));
+        spaces(s, d, w, names, proxy);
+        d.add(new Doc.Gap(10));
+    }
+
+    private static final int MAX_QUIET = 80;
+
+    private static void spaces(ServerInfoScreen s, Doc d, int w, List<String> names, boolean proxy) {
+        Map<String, List<String>> spaces = new java.util.TreeMap<>();
+        for (String n : names) spaces.computeIfAbsent(n.contains(":") ? n.substring(0, n.indexOf(':')) : n, k -> new ArrayList<>()).add(n);
+        Map<String, String> plugins = new java.util.HashMap<>();
+        for (ChannelPlugins.Hit hit : ChannelPlugins.resolve(names, PluginScanner.INSTANCE.results())) for (String c : hit.channels()) plugins.put(c, hit.plugin());
+        int spaceW = 40;
+        for (String k : spaces.keySet()) spaceW = Math.max(spaceW, Paint.w(Paint.c(k)));
+        spaceW = Math.min(spaceW, w / 4);
+        boolean m1 = HontunTheme.modern1(), rules = HontunTheme.smog() || HontunTheme.modern2();
+        Doc.Well well = m1 ? null : panel();
+        int rows = 0;
+        for (Map.Entry<String, List<String>> e : spaces.entrySet()) {
+            Set<String> of = new LinkedHashSet<>();
+            for (String c : e.getValue()) if (plugins.get(c) != null) of.add(plugins.get(c));
+            Doc.Box box = space(s, d, w, e.getKey(), e.getValue(), of, spaceW, proxy, rules && rows++ > 0);
+            if (well == null) d.add(box);
+            else well.inner.add(box);
+        }
+        if (well != null) d.add(close(well));
+    }
+
+    private static Doc.Box space(ServerInfoScreen s, Doc d, int w, String name, List<String> channels, Set<String> of, int spaceW, boolean proxy, boolean rule) {
+        int in = HontunTheme.modern1() ? 8 : HontunTheme.modern2() ? 12 : 10, cx = in + spaceW + 24, px = cx + 12;
+        List<String> sent = new ArrayList<>(), quiet = new ArrayList<>();
+        for (String c : channels) (ChannelPayloads.has(c) ? sent : quiet).add(c);
+        String plugin = String.join(", ", of);
+        int pw = plugin.isEmpty() ? 0 : Paint.w(Paint.c(plugin)), right = w - in - pw - (pw > 0 ? 10 : 0);
+        boolean under = right - px < Math.min(110, w / 3);
+        if (under) pw = Math.min(pw, w - in - px);
+        int from = under ? in : px, to = under ? w - in : right, ph = Paint.pickH();
+        List<Doc.Line> lines = new ArrayList<>();
+        Doc.Line first = new Doc.Line(sent.isEmpty() || under ? 16 : ph).text(in, name, Paint.text(), spaceW);
+        String count = String.valueOf(channels.size());
+        first.text(cx - Paint.w(Paint.c(count)), count, Paint.dim());
+        if (pw > 0) {
+            first.text(w - in - pw, plugin, proxy ? Paint.acc() : Paint.sub(), pw);
+            if (of.size() == 1) first.last().about(Doc.Subject.plugin(of.iterator().next()));
+        }
+        lines.add(first);
+        Doc.Line l = under ? null : first.at(from);
+        for (String c : sent) {
+            ChannelPayloads.Payload p = ChannelPayloads.get(c);
+            if (p == null) continue;
+            boolean on = c.equals(s.channel);
+            Component label = Paint.c(path(c)), size = Paint.c(bytes(p.length())).copy().withColor((on ? Paint.text() : Paint.acc()) & 0xFFFFFF);
+            int cw = Paint.pickW(label, size);
+            if (cw > to - from) {
+                label = Paint.clip(label, Math.max(20, to - from - cw + Paint.w(label)));
+                cw = Paint.pickW(label, size);
+            }
+            if (l == null || l.cur > from && l.cur + cw > to) {
+                l = new Doc.Line(ph).at(from);
+                lines.add(l);
+            }
+            Doc.Span chip = new Doc.Span(l.cur, label, Paint.acc(), Doc.PICK);
+            chip.count = size;
+            chip.sel = on;
+            if (!on) chip.tip(List.of(Paint.c(c), Paint.c("Sent " + p.length() + " B" + (p.count() > 1 ? ", " + p.count() + " times" : "") + ", last at " + clock(p.last())), Paint.c("Click to see it")));
+            l.add(chip.on(() -> s.showChannel(c)).about(Doc.Subject.channel(c))).sp(cw + 4);
+        }
+        if (!sent.isEmpty()) l = null;
+        for (int i = 0; i < Math.min(quiet.size(), MAX_QUIET); i++) {
+            String c = quiet.get(i);
+            Component text = Paint.c(path(c));
+            if (l == null || l.cur > from && l.cur + Paint.w(text) > to) {
+                l = new Doc.Line(12).at(from);
+                lines.add(l);
+            }
+            l.t(path(c), Paint.dim(), to - l.cur).last().tip(List.of(Paint.c(c), Paint.c("Only registered, it sent no data"))).about(Doc.Subject.channel(c));
+            l.sp(8);
+        }
+        if (quiet.size() > MAX_QUIET) {
+            List<Component> tip = new ArrayList<>();
+            List<String> rest = quiet.subList(MAX_QUIET, quiet.size());
+            for (String c : rest.subList(0, Math.min(rest.size(), 20))) tip.add(Paint.c(c));
+            if (rest.size() > 20) tip.add(Paint.c((rest.size() - 20) + " more"));
+            l = new Doc.Line(12).at(from).t("+" + rest.size(), Paint.dim());
+            l.last().tip(tip);
+            lines.add(l);
+        }
+        Doc.Box box = new Doc.Box(0);
+        if (HontunTheme.modern1()) box.style = Doc.CARD;
+        if (rule) {
+            Doc.Line top = new Doc.Line(1);
+            top.ruleTop = true;
+            top.ruleX = 8;
+            box.put(top, 0, 0, w);
+        }
+        int pad = lines.size() == 1 && sent.isEmpty() ? 0 : 3, y = pad;
+        for (Doc.Line line : lines) {
+            box.put(line, 0, y, w);
+            y += line.h + (line.h == ph && line != lines.getLast() ? 2 : 0);
+        }
+        box.h = y + pad;
+        ChannelPayloads.Payload open = s.channel != null && sent.contains(s.channel) ? ChannelPayloads.get(s.channel) : null;
+        if (open == null) return box;
+        Doc.Box data = opened(s, d, open, w - 2 * in);
+        box.put(data, in, box.h + 1, w - 2 * in);
+        box.h += data.h + 1 + in / 2 + 2;
+        d.opened = data;
+        return box;
+    }
+
+    private static String path(String channel) {
+        return channel.contains(":") ? channel.substring(channel.indexOf(':') + 1) : channel;
+    }
+
+    private static String bytes(int n) {
+        return n < 10000 ? n + " B" : String.format(Locale.ROOT, "%.1f KB", n / 1024.0);
+    }
+
+    private static final int FEW_LINES = 16;
+
+    private static Doc.Box opened(ServerInfoScreen s, Doc d, ChannelPayloads.Payload sel, int w) {
+        if (s.shown == null || s.shown.data() != sel.data()) s.shown = Shown.of(sel.channel(), sel.data());
+        ChannelReader.Reading read = s.shown.read();
+        String json = s.shown.json(), dec = s.shown.dec(), all = s.shown.all(), channel = sel.channel();
+        int copyW = Math.max(btnW("Copy"), btnW("Copied")), saveW = btnW("Save to file"), btns = copyW + 6 + saveW;
+        String info = sel.length() + " B, " + clock(sel.last()) + (json != null ? ", JSON" : read != null ? "" : dec != null ? ", binary + text" : ", binary");
+        int infoW = Paint.w(Paint.c(info)), tabs = read == null ? 0 : Paint.w(Paint.c("Fields")) + Paint.w(Paint.c("Hex")) + 24;
+        int room = w - btns - 14 - infoW - tabs, lh = HontunTheme.hvanilla() || Paint.vanilla() ? 20 : 16;
+        boolean two = room < Math.min(90, Paint.w(Paint.c(channel)));
+        Doc.Line h = new Doc.Line(two ? 12 : lh).at(0).t(channel, Paint.text(), Math.max(40, two ? w - 6 - infoW : room));
+        h.last().about(Doc.Subject.channel(channel));
+        h.sp(6).t(info, Paint.dim());
+        Doc.Line t = two ? new Doc.Line(lh).at(0) : h.at(Math.max(h.cur + 8, w - btns - tabs + 4));
+        if (read != null) {
+            t.t("Fields", s.hex ? Paint.dim() : Paint.acc()).last().on(() -> { s.hex = false; s.rebuild(); }).pad(3);
+            t.sp(12).t("Hex", s.hex ? Paint.acc() : Paint.dim()).last().on(() -> { s.hex = true; s.rebuild(); }).pad(3);
+        }
+        d.buttons.add(new Doc.Btn("Copy", t, 0, copyW, () -> s.copy(all), Paint.COPY));
+        d.buttons.add(new Doc.Btn("Save to file", t, copyW + 6, saveW,
+                () -> s.saveChannel(channel, all.getBytes(StandardCharsets.UTF_8), json != null ? "json" : "txt"), Paint.SAVE));
+        List<Doc.Item> items = new ArrayList<>();
+        items.add(h);
+        if (two) {
+            items.add(new Doc.Gap(2));
+            items.add(t);
+        }
+        items.add(new Doc.Gap(4));
+        if (read != null && !s.hex) fields(items, channel, read, w);
+        else items.add(raw(s, json, dec, s.shown.lines()));
+        Doc.Box box = new Doc.Box(0);
+        for (Doc.Item it : items) {
+            it.w = w;
+            it.measure(w);
+            box.put(it, 0, box.h, w);
+            box.h += it.h;
+        }
+        return box;
+    }
+
+    private static Doc.Well raw(ServerInfoScreen s, String json, String dec, List<String> lines) {
         Doc.Well well = new Doc.Well();
+        List<Doc.Line> out = new ArrayList<>();
+        if (dec != null) {
+            String[] dls = dec.split("\n");
+            int dmax = Math.min(dls.length, 60);
+            for (int i = 0; i < dmax; i++) out.add(new Doc.Line(10).text(0, cutLine(dls[i]), Paint.text()));
+            if (dls.length > dmax) out.add(new Doc.Line(10).text(0, (dls.length - dmax) + " more lines, use Copy", Paint.dim()));
+            out.add(new Doc.Line(12).text(0, "— hex —", Paint.dim()));
+        }
         int max = Math.min(lines.size(), 200);
-        for (int i = 0; i < max; i++) well.inner.add(new Doc.Line(10).text(0, lines.get(i), json != null ? Paint.text() : Paint.sub()));
-        if (lines.size() > max) well.inner.add(new Doc.Line(10).text(0, (lines.size() - max) + " more lines, use Copy", Paint.dim()));
-        d.add(well);
+        for (int i = 0; i < max; i++) out.add(new Doc.Line(10).text(0, cutLine(lines.get(i)), json != null ? Paint.text() : Paint.sub()));
+        if (lines.size() > max) out.add(new Doc.Line(10).text(0, (lines.size() - max) + " more lines, use Copy", Paint.dim()));
+        boolean few = !s.whole && out.size() > FEW_LINES + 4;
+        well.inner.addAll(few ? out.subList(0, FEW_LINES) : out);
+        if (few) well.inner.add(new Doc.Line(12).link(0, "Show " + (out.size() - FEW_LINES) + " more lines", () -> {
+            s.whole = true;
+            s.rebuild();
+        }));
+        return well;
+    }
+
+    private static void fields(List<Doc.Item> out, String channel, ChannelReader.Reading read, int w) {
+        Doc.Well well = new Doc.Well();
+        int iw = w - 12, kw = 40, cols = iw >= 360 ? 2 : 1, half = iw / cols;
+        for (ChannelReader.Field f : read.fields()) kw = Math.max(kw, Paint.w(Paint.c(f.name())) + 12);
+        kw = Math.min(kw, half / 2);
+        well.inner.add(new Doc.Gap(2));
+        Doc.Line l = null;
+        int col = 0;
+        for (ChannelReader.Field f : read.fields()) {
+            String value = cutLine(f.value().replaceAll("[\\r\\n\\t]+", " "));
+            Component text = Paint.c(value);
+            int note = f.note().isEmpty() ? 0 : Paint.w(Paint.c(f.note())) + 8;
+            boolean wide = cols > 1 && Paint.w(text) + note > half - kw - 8;
+            if (l == null || col >= cols || wide && col > 0) {
+                l = new Doc.Line(13);
+                well.inner.add(l);
+                col = 0;
+            }
+            int x = col * half, room = (wide ? iw : x + half - (cols > 1 ? 8 : 0)) - x - kw - note;
+            l.text(x, f.name(), Paint.dim(), kw - 4);
+            l.at(x + kw).t(value, f.secret() ? Paint.yellow() : Paint.sub(), Math.max(20, room));
+            if (Paint.w(text) > room) {
+                Doc.Tip tip = new Doc.Tip();
+                tip.line().text(0, f.name(), Paint.text());
+                tip.para(text, Paint.sub());
+                l.last().tip(tip);
+            }
+            if (note > 0) l.sp(8).t(f.note(), Paint.dim());
+            col = wide ? cols : col + 1;
+        }
+        well.inner.add(new Doc.Gap(2));
+        if (channel.startsWith("voicechat:") && (VoiceRoster.players() > 0 || !VoiceRoster.groups().isEmpty())) voiceLine(well, iw);
+        out.add(well);
+        if (read.known()) return;
+        out.add(new Doc.Gap(6));
+        out.add(Doc.note("Hontun does not know this channel, so the split into texts and numbers is a guess."));
+    }
+
+    private static void voiceLine(Doc.Well well, int w) {
+        well.inner.add(new Doc.Sep(9, 4, Doc.RULE));
+        Doc.Line l = new Doc.Line(12).at(0);
+        List<VoiceRoster.Group> groups = VoiceRoster.groups();
+        int players = VoiceRoster.players(), muted = VoiceRoster.muted();
+        String have = players == 0 ? "" : (players == 1 ? "1 player has the mod" : players + " players have the mod") + (muted > 0 ? ", " + muted + " muted" : "");
+        int end = w - Paint.w(Paint.c(have)) - 40;
+        if (!groups.isEmpty()) {
+            l.t("Groups", Paint.dim()).sp(8);
+            List<Component> tip = new ArrayList<>(List.of(Paint.c("Voice chat groups")));
+            for (VoiceRoster.Group g : groups.subList(0, Math.min(groups.size(), 30))) tip.add(Paint.c(g.name() + (g.password() ? ", with password" : "")));
+            int i = 0;
+            for (; i < groups.size(); i++) {
+                VoiceRoster.Group g = groups.get(i);
+                int need = Paint.w(Paint.c(g.name())) + (g.password() ? Paint.w(Paint.c(" with password")) : 0);
+                if (i > 0 && l.cur + need > end) break;
+                l.t(g.name(), Paint.acc(), Math.max(30, end - l.cur)).last().tip(tip);
+                if (g.password()) l.t(" with password", Paint.dim());
+                l.sp(12);
+            }
+            if (i < groups.size()) {
+                l.t("+" + (groups.size() - i), Paint.dim()).last().tip(tip);
+                l.sp(12);
+            }
+            l.sp(8);
+        }
+        if (!have.isEmpty()) l.t(have, Paint.dim(), Math.max(20, w - l.cur));
+        well.inner.add(l);
+    }
+
+    record Shown(byte[] data, String json, String dec, List<String> lines, String all, ChannelReader.Reading read) {
+        static Shown of(String channel, byte[] data) {
+            String json = ServerPages.json(data);
+            String dec = json != null ? null : ChannelPayloads.decode(data);
+            List<String> lines = json != null ? List.of(json.split("\n")) : hex(data);
+            return new Shown(data, json, dec, lines, json != null ? json : (dec != null ? dec + "\n\n" : "") + String.join("\n", lines),
+                    json != null ? null : ChannelReader.read(channel, data));
+        }
+    }
+
+    private static String cutLine(String line) {
+        return line.length() > 1024 ? line.substring(0, 1024) : line;
     }
 
     private static String json(byte[] data) {
@@ -2395,6 +3557,22 @@ final class ServerPages {
         return out;
     }
 
+    private static void cookieOwner(Doc.Line l, CookieObserver.View v, int in, int right) {
+        int at = in + l.spans.getFirst().width() + 8;
+        List<Component> tip = new ArrayList<>();
+        if (v.login()) tip.add(Paint.c("Asked for during login, so it probably belongs to the proxy"));
+        if (v.plugin() != null) tip.add(Paint.c("The name before the colon belongs to " + v.plugin()));
+        if (tip.isEmpty()) return;
+        if (v.login()) {
+            int pw = Paint.pillWidth(Paint.c("proxy"), Paint.ACC, -1);
+            if (at + pw > right) return;
+            l.pill(at, "proxy", Paint.ACC, -1).last().tip(tip);
+            at += pw + 8;
+        }
+        if (v.plugin() == null || right - at < 30) return;
+        l.at(at).t(v.plugin(), Paint.text(), right - at).last().about(Doc.Subject.plugin(v.plugin())).tip(tip);
+    }
+
     private static void cookies(ServerInfoScreen s, Doc d, int w) {
         List<CookieObserver.View> list = CookieObserver.list();
         Doc.Line head = title(d, "Cookies");
@@ -2420,8 +3598,21 @@ final class ServerPages {
             if (v.stored()) sx = x -= (rx >= 0 ? 4 : 0) + Paint.pillWidth(Paint.c(st), Paint.NORMAL, -1);
             l.text(in, v.key(), Paint.sub(), Math.max(20, x - in - 8));
             if (sx >= 0) l.pill(sx, st, Paint.NORMAL, -1);
+            cookieOwner(l, v, in, (sx >= 0 ? sx : rx) - 8);
             if (rx >= 0) l.pill(rx, "requested", Paint.NORMAL, -1);
-            if (v.hex() != null) l.tip = Doc.Tip.of(List.of(Paint.c(v.key()), Paint.c(v.hex().length() > 96 ? v.hex().substring(0, 96) + "…" : v.hex())));
+            if (v.hex() != null) {
+                List<Component> tip = new ArrayList<>();
+                tip.add(Paint.c(v.key()));
+                if (v.decoded() != null && !v.decoded().isEmpty()) {
+                    String[] dls = v.decoded().split("\n");
+                    int dmax = Math.min(dls.length, 8);
+                    for (int j = 0; j < dmax; j++) tip.add(Paint.c(dls[j].length() > 96 ? dls[j].substring(0, 96) + "…" : dls[j]));
+                    if (dls.length > dmax) tip.add(Paint.c((dls.length - dmax) + " more lines"));
+                    tip.add(Paint.c("— hex —"));
+                }
+                tip.add(Paint.c(v.hex().length() > 96 ? v.hex().substring(0, 96) + "…" : v.hex()));
+                l.tip = Doc.Tip.of(tip);
+            }
             if (m1) {
                 l.card = true;
                 d.add(l);

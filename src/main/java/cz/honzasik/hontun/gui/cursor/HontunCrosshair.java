@@ -2,6 +2,7 @@ package cz.honzasik.hontun.gui.cursor;
 
 import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.gui.widget.HontunRound;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.utils.HontunTheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -23,11 +24,13 @@ public final class HontunCrosshair {
         Matrix3x2fStack pose = g.pose();
         pose.pushMatrix();
         pose.scale(1f / s, 1f / s);
-        if (HontunTheme.terminal()) terminal(g, cx, cy, s);
-        else if (HontunTheme.smog()) smog(g, cx, cy, s);
-        else if (HontunTheme.modern2()) chamfer(g, cx, cy, s);
-        else if (HontunTheme.modern1()) flat(g, cx, cy, s);
-        else pixel(g, cx, cy, s);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        if (HontunTheme.terminal()) terminal(b, cx, cy, s);
+        else if (HontunTheme.smog()) smog(b, cx, cy, s);
+        else if (HontunTheme.modern2()) chamfer(b, cx, cy, s);
+        else if (HontunTheme.modern1()) flat(b, cx, cy, s);
+        else pixel(b, cx, cy, s);
+        b.flush();
         pose.popMatrix();
 
         float gx = cx / (float) s, gy = cy / (float) s;
@@ -40,16 +43,16 @@ public final class HontunCrosshair {
         }
     }
 
-    private static void box(GuiGraphicsExtractor g, int x0, int y0, int x1, int y1, int argb) {
+    private static void box(HontunShapes.Batch g, int x0, int y0, int x1, int y1, int argb) {
         g.fill(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), argb);
     }
 
-    private static void outlined(GuiGraphicsExtractor g, int x0, int y0, int x1, int y1, int o, int fill, int edge) {
+    private static void outlined(HontunShapes.Batch g, int x0, int y0, int x1, int y1, int o, int fill, int edge) {
         box(g, x0 - o, y0 - o, x1 + o, y1 + o, edge);
         box(g, x0, y0, x1, y1, fill);
     }
 
-    private static void pixel(GuiGraphicsExtractor g, int cx, int cy, int s) {
+    private static void pixel(HontunShapes.Batch g, int cx, int cy, int s) {
         int x = cx - s / 2, y = cy - s / 2;
         int arm = 4 * s;
         int o = Math.max(1, s / 2);
@@ -62,7 +65,7 @@ public final class HontunCrosshair {
         box(g, x, y, x + s, y + s, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
     }
 
-    private static void flat(GuiGraphicsExtractor g, int cx, int cy, int s) {
+    private static void flat(HontunShapes.Batch g, int cx, int cy, int s) {
         int t = s, half = t / 2, gap = 2 * s + s / 2, len = 3 * s;
         int fill = HontunTheme.argb(0xF0, HontunTheme.accentHi());
         int edge = HontunTheme.argb(0x80, 0x000000);
@@ -73,7 +76,7 @@ public final class HontunCrosshair {
         outlined(g, cx + gap, cy - half, cx + gap + len, cy - half + t, o, fill, edge);
     }
 
-    private static void chamfer(GuiGraphicsExtractor g, int cx, int cy, int s) {
+    private static void chamfer(HontunShapes.Batch g, int cx, int cy, int s) {
         int t = s, d = 4 * s, len = 2 * s + s / 2;
         int fill = HontunTheme.argb(0xFF, HontunTheme.accent());
         int edge = HontunTheme.argb(0x90, 0x000000);
@@ -96,7 +99,7 @@ public final class HontunCrosshair {
                 HontunTheme.argb(0xFF, HontunTheme.accentHi()), edge);
     }
 
-    private static void terminal(GuiGraphicsExtractor g, int cx, int cy, int s) {
+    private static void terminal(HontunShapes.Batch g, int cx, int cy, int s) {
         int t = Math.max(1, s / 2 + (s % 2)), half = t / 2, gap = 2 * s, len = 3 * s;
         int fill = cz.honzasik.hontun.gui.widget.TerminalWidgets.acc();
         int edge = HontunTheme.argb(0x90, 0x000000);
@@ -110,7 +113,7 @@ public final class HontunCrosshair {
                 cz.honzasik.hontun.gui.widget.TerminalWidgets.fill(), edge);
     }
 
-    private static void smog(GuiGraphicsExtractor g, int cx, int cy, int s) {
+    private static void smog(HontunShapes.Batch g, int cx, int cy, int s) {
         int t = Math.max(1, s / 2 + (s % 2)), half = t / 2, gap = 3 * s, len = 3 * s;
         int fill = HontunTheme.argb(0xFF, 0xFFFFFF);
         int edge = HontunTheme.argb(0x78, 0x000000);

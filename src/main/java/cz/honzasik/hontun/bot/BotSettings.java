@@ -135,6 +135,22 @@ public final class BotSettings {
         }
     }
 
+    public enum PvpMode {
+        LEGACY("1.8"),
+        MODERN("1.9");
+
+        private final String label;
+
+        PvpMode(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     public final Settings settings = new Settings();
     private final SettingGroup sgAccount = settings.createGroup("Account");
     private final SettingGroup sgConnection = settings.createGroup("Connection");
@@ -372,6 +388,13 @@ public final class BotSettings {
         .name("hostile")
         .description("Bots go after whoever the player hits and whatever hurts the player.")
         .defaultValue(false)
+        .onChanged(v -> changed())
+        .build());
+
+    public final Setting<PvpMode> pvp = sgBots.add(new EnumSetting.Builder<PvpMode>()
+        .name("pvp")
+        .description("1.8 clicks fast and strafes, 1.9 waits for the cooldown and jumps for crits.")
+        .defaultValue(PvpMode.MODERN)
         .onChanged(v -> changed())
         .build());
 

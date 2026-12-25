@@ -125,6 +125,14 @@ public final class ServerLog {
         post(l -> l.snapshot(hop, at, snapshot));
     }
 
+    public void named(int hop, String name) {
+        post(l -> l.named(hop, name));
+    }
+
+    public void solved(int hop, LogModel.Seed seed) {
+        post(l -> l.solved(hop, seed));
+    }
+
     public void note(String text) {
         post(l -> l.note(text));
     }

@@ -2,11 +2,16 @@ package cz.honzasik.hontun.gui.screen.server;
 
 import cz.honzasik.hontun.gui.widget.HontunTextBox;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
+import cz.honzasik.hontun.utils.HontunFont;
 import cz.honzasik.hontun.utils.HontunTheme;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractScrollArea;
 import net.minecraft.client.gui.screens.multiplayer.ServerSelectionList;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.util.FormattedCharSequence;
+
+import java.util.List;
 
 public final class ServerSearchBox extends HontunTextBox {
     public static final int Y = 30;
@@ -17,6 +22,8 @@ public final class ServerSearchBox extends HontunTextBox {
     private final ServerSelectionList list;
     private final ServerSearch search;
     private final int innerBase;
+    private String prefixText = "";
+    private List<int[]> prefixes = List.of();
 
     public ServerSearchBox(ServerSelectionList list, ServerSearch search, int x, int w) {
         super(Paint.font(), x, Y, w, H, Kind.SEARCH, Component.literal("Search servers"));
@@ -49,6 +56,41 @@ public final class ServerSearchBox extends HontunTextBox {
             right = Math.min(list.getRight(), right + pad);
         }
         return new int[]{left, Math.max(40, right - left)};
+    }
+
+    void example(String prefix, String value) {
+        String text = getValue();
+        int cut = text.length();
+        while (cut > 0 && !Character.isWhitespace(text.charAt(cut - 1))) cut--;
+        String last = text.substring(cut);
+        String head = last.isEmpty() || ServerFilter.openPrefix(last) ? text.substring(0, cut) : text + " ";
+        String next = head + prefix + value;
+        if (next.length() > ServerSearch.MAX_LENGTH) return;
+        setValue(next);
+        moveCursorToEnd(false);
+        setHighlightPos(head.length() + prefix.length());
+    }
+
+    @Override
+    protected FormattedCharSequence format(String part, int offset) {
+        String value = getValue();
+        if (!value.equals(prefixText)) {
+            prefixText = value;
+            prefixes = ServerFilter.prefixes(value);
+        }
+        int end = offset + part.length(), at = offset;
+        MutableComponent out = null;
+        for (int[] p : prefixes) {
+            int from = Math.max(p[0], at), to = Math.min(p[1], end);
+            if (from >= to) continue;
+            if (out == null) out = Component.empty();
+            if (from > at) out.append(HontunFont.text(part.substring(at - offset, from - offset)));
+            out.append(HontunFont.text(part.substring(from - offset, to - offset)).withColor(Paint.acc() & 0xFFFFFF));
+            at = to;
+        }
+        if (out == null) return null;
+        if (at < end) out.append(HontunFont.text(part.substring(at - offset)));
+        return out.getVisualOrderText();
     }
 
     public void place(int x) {
@@ -85,7 +127,9 @@ public final class ServerSearchBox extends HontunTextBox {
             head = Paint.c("No servers match \"" + q.strip() + "...\"");
         }
         int pending = results.hontun$pendingPings();
-        Component sub = Paint.c(pending > 0
+        int loading = pending > 0 ? 0 : results.hontun$loadingData();
+        Component sub = Paint.c(loading > 0 ? "Reading saved server data" : pending == 0 && search.filtered()
+                ? "Filters only know servers you have visited or scanned" : pending > 0
                 ? "Still waiting for " + pending + (pending == 1 ? " server" : " servers") + " to answer"
                 : "Try a word from a server name or MOTD");
         Paint.text(g, head, cx - Paint.w(head) / 2, y, Paint.text());

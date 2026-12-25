@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import cz.honzasik.hontun.copy.Names;
 import cz.honzasik.hontun.copy.Notes;
 import cz.honzasik.hontun.copy.Output;
+import cz.honzasik.hontun.copy.SoundLog;
 import cz.honzasik.hontun.copy.StyledText;
 import cz.honzasik.hontun.copy.Target;
 import cz.honzasik.hontun.copy.Yaml;
@@ -28,28 +29,35 @@ import java.util.Set;
 public final class DeluxeMenusExport {
     private DeluxeMenusExport() {}
 
-    public static Output export(List<MenuSnapshot> menus, MenuSnapshot focus) {
+    public static Output export(List<MenuSnapshot> menus, List<MenuSnapshot> focus) {
         Output out = new Output(Target.DELUXE_MENUS);
-        Names files = new Names();
+        List<String> files = Names.menus(menus);
+        Map<String, String> names = MenuGroups.names(menus, files);
         Map<String, Object> registry = Yaml.map();
-        for (MenuSnapshot m : menus) {
-            String name = files.next(m.title().plain(), "menu");
-            Notes notes = m == focus ? out.notes : new Notes();
-            out.files.put("DeluxeMenus/gui_menus/" + name + ".yml", Yaml.write(menu(m, notes)));
+        boolean linked = false;
+        for (int i = 0; i < menus.size(); i++) {
+            MenuSnapshot m = menus.get(i);
+            String name = files.get(i);
+            boolean now = MenuGroups.among(focus, m);
+            Notes notes = now ? out.notes : new Notes();
+            out.files.put("DeluxeMenus/gui_menus/" + name + ".yml", Yaml.write(menu(m, names, notes)));
             Map<String, Object> entry = Yaml.map();
             entry.put("file", name + ".yml");
             registry.put(name, entry);
-            if (m == focus) notes.add("Open it with /dm open " + name + ", or give it an open_command");
+            if (m == focus.getFirst()) notes.add("Open it with /dm open " + name + ", or give it an open_command");
+            if (now && !m.links().isEmpty()) linked = true;
         }
         Map<String, Object> config = Yaml.map();
         config.put("gui_menus", registry);
         out.files.put("DeluxeMenus/config.yml", Yaml.write(config));
         out.notes.add("DeluxeMenus/config.yml only lists the copied menus, add its gui_menus entries to your config.yml instead of replacing it");
-        out.notes.add("Only the look was copied, click commands, actions and requirements are never sent to the client");
+        out.notes.add(linked
+            ? "The buttons you clicked open the menu that followed, other commands, actions and requirements are never sent to the client"
+            : "Only the look was copied, click commands, actions and requirements are never sent to the client");
         return out;
     }
 
-    private static Map<String, Object> menu(MenuSnapshot m, Notes notes) {
+    private static Map<String, Object> menu(MenuSnapshot m, Map<String, String> names, Notes notes) {
         Map<String, Object> root = Yaml.map();
         String title = LegacyWriter.write(m.title(), Dialects.DELUXE_MENUS_TITLE, notes);
         root.put("menu_title", title.isEmpty() ? "&r" : title);
@@ -61,11 +69,30 @@ public final class DeluxeMenusExport {
         } else {
             root.put("inventory_type", new Yaml.Raw(m.type()));
         }
+        if (!m.sounds().isEmpty()) {
+            List<Object> open = new ArrayList<>();
+            for (MenuSnapshot.Sound s : m.sounds()) open.add(SoundLog.deluxe(s));
+            root.put("open_commands", open);
+            notes.add("The sound it opened with is in open_commands");
+        }
         Map<String, Object> items = Yaml.map();
-        for (MenuGroups.Group g : MenuGroups.of(m)) items.put(g.key(), item(g.item(), g.slots(), notes));
+        for (MenuGroups.Group g : MenuGroups.of(m)) {
+            Map<String, Object> item = item(g.item(), g.slots(), notes);
+            links(item, MenuGroups.targets(g.links(), names));
+            items.put(g.key(), item);
+        }
         if (items.isEmpty()) notes.add("DeluxeMenus skips menus without items, this one was empty");
         root.put("items", items);
         return root;
+    }
+
+    private static void links(Map<String, Object> item, Map<String, String> targets) {
+        if (targets.isEmpty()) return;
+        if (new LinkedHashSet<>(targets.values()).size() == 1) {
+            item.put("click_commands", new ArrayList<Object>(List.of("[openguimenu] " + targets.values().iterator().next())));
+            return;
+        }
+        targets.forEach((click, name) -> item.put(click + "_click_commands", new ArrayList<Object>(List.of("[openguimenu] " + name))));
     }
 
     private static Map<String, Object> item(MenuItemInfo it, List<Integer> slots, Notes notes) {

@@ -1,10 +1,16 @@
 package cz.honzasik.hontun.gui.screen;
 
+import cz.honzasik.hontun.gui.screen.server.DeletedUndo;
+import cz.honzasik.hontun.gui.screen.server.FloatingWidget;
+import cz.honzasik.hontun.gui.screen.server.SearchKeys;
+import cz.honzasik.hontun.gui.screen.server.UndoBar;
+import cz.honzasik.hontun.gui.screen.server.UndoIcons;
 import cz.honzasik.hontun.gui.widget.AccountCardList;
 import cz.honzasik.hontun.gui.widget.HontunCards;
 import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.gui.widget.HontunTextBox;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import cz.honzasik.hontun.mixin.meteor.undo.AccountsAccessor;
 import cz.honzasik.hontun.utils.HontunTheme;
 import meteordevelopment.meteorclient.systems.accounts.Account;
 import meteordevelopment.meteorclient.systems.accounts.AccountCache;
@@ -19,9 +25,11 @@ import meteordevelopment.meteorclient.utils.network.MeteorExecutor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.User;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.PlayerSkinWidget;
 import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
@@ -37,6 +45,7 @@ public class HontunAccountsScreen extends HontunScreen {
     private HontunTextBox valueField;
     private AccountCardList list;
     private double savedScroll;
+    private boolean busy;
     private String status = "";
     private String filter = "";
 
@@ -56,6 +65,7 @@ public class HontunAccountsScreen extends HontunScreen {
 
     @Override
     protected void buildContent() {
+        if (list != null) savedScroll = list.getScroll();
         int top = contentTop();
         int bottom = contentBottom();
         int paneX = contentLeft();
@@ -144,7 +154,7 @@ public class HontunAccountsScreen extends HontunScreen {
         int innerW = leftPane() - 2 * padIn;
 
         valueField = HontunTextBox.plain(font, innerX, fieldY, innerW, 18, "value")
-                .placeholder("username / token").maxLength(512).text(valueText);
+                .placeholder("username / token").maxLength(8192).text(valueText);
         valueField.onChange(s -> valueText = s);
         addRenderableWidget(valueField);
 
@@ -174,6 +184,10 @@ public class HontunAccountsScreen extends HontunScreen {
         refreshList();
         list.setScroll(savedScroll);
         addRenderableWidget(list);
+        UndoBar undo = new UndoBar(DeletedUndo.Kind.ACCOUNT,
+                () -> new int[]{list.getRowLeft(), list.getBottom() - 8, list.getRowWidth()}, this::restore);
+        addRenderableWidget(undo);
+        FloatingWidget.toFront(this, undo);
 
         if (!status.isEmpty()) {
             boolean good = status.startsWith("Add") || status.startsWith("Logged");
@@ -277,7 +291,11 @@ public class HontunAccountsScreen extends HontunScreen {
     private void addOffline() {
         String name = value();
         if (name.isEmpty()) { status = "Enter a username first"; rebuildWidgets(); return; }
-        if (list != null) savedScroll = list.getScroll();
+        if (name.length() > 16 || name.chars().anyMatch(c -> c <= ' ' || c >= 0x7f)) {
+            status = "Invalid username";
+            rebuildWidgets();
+            return;
+        }
         CrackedAccount acc = new CrackedAccount(name);
         try { acc.fetchInfo(); } catch (Throwable ignored) {}
         if (!Accounts.get().exists(acc)) {
@@ -290,9 +308,13 @@ public class HontunAccountsScreen extends HontunScreen {
         rebuildWidgets();
     }
 
+    private void report(String text) {
+        status = text;
+        if (minecraft.gui.screen() == this) rebuildWidgets();
+    }
+
     private void addToken(Account<?> acc) {
         if (acc == null) { status = "Paste a token first"; rebuildWidgets(); return; }
-        if (list != null) savedScroll = list.getScroll();
         status = "Adding…";
         rebuildWidgets();
         MeteorExecutor.execute(() -> {
@@ -303,67 +325,99 @@ public class HontunAccountsScreen extends HontunScreen {
                 if (fok && !Accounts.get().exists(acc)) {
                     Accounts.get().add(acc);
                     Accounts.get().save();
-                    status = "Added " + acc.getUsername();
+                    report("Added " + acc.getUsername());
                 } else {
-                    status = fok ? "Already added" : "Invalid/expired token";
+                    report(fok ? "Already added" : "Invalid/expired token");
                 }
-                rebuildWidgets();
             });
         });
     }
 
     private void addMicrosoft() {
-        if (list != null) savedScroll = list.getScroll();
-        try {
-            String url = MicrosoftLogin.getRefreshToken(token -> {
-                if (token == null) {
-                    minecraft.execute(() -> { status = "Microsoft login failed/cancelled"; rebuildWidgets(); });
-                    return;
-                }
-                MicrosoftAccount acc = new MicrosoftAccount(token);
-                boolean ok = false;
-                try { ok = acc.fetchInfo(); } catch (Throwable ignored) {}
-                boolean fok = ok;
-                minecraft.execute(() -> {
-                    if (fok) {
-                        Accounts.get().add(acc);
-                        Accounts.get().save();
-                        status = "Added " + acc.getUsername();
-                    } else {
-                        status = "Microsoft: failed to fetch info";
-                    }
-                    rebuildWidgets();
-                });
-            });
-            try { minecraft.keyboardHandler.setClipboard(url); } catch (Throwable ignored) {}
-            status = "Microsoft: sign in via browser (link copied)";
-        } catch (Throwable t) {
-            status = "Microsoft login error";
-        }
+        status = "Adding…";
         rebuildWidgets();
+        MeteorExecutor.execute(() -> {
+            String url = null;
+            try { url = MicrosoftLogin.getRefreshToken(this::microsoftToken); } catch (Throwable ignored) {}
+            String link = url;
+            minecraft.execute(() -> {
+                if (link != null) {
+                    minecraft.keyboardHandler.setClipboard(link);
+                    report("Microsoft: sign in via browser (link copied)");
+                } else {
+                    report("Microsoft login error");
+                }
+            });
+        });
+    }
+
+    private void microsoftToken(String token) {
+        if (token == null) {
+            minecraft.execute(() -> report("Microsoft login failed/cancelled"));
+            return;
+        }
+        MicrosoftAccount acc = new MicrosoftAccount(token);
+        boolean ok = false;
+        try { ok = acc.fetchInfo(); } catch (Throwable ignored) {}
+        boolean fok = ok;
+        minecraft.execute(() -> {
+            if (fok) {
+                Accounts.get().add(acc);
+                Accounts.get().save();
+                report("Added " + acc.getUsername());
+            } else {
+                report("Microsoft: failed to fetch info");
+            }
+        });
     }
 
     private void delete(Account<?> acc) {
+        int index = 0;
+        for (Account<?> a : Accounts.get()) {
+            if (a == acc) break;
+            index++;
+        }
+        boolean active = pickActive() == acc;
         Accounts.get().remove(acc);
         Accounts.get().save();
+        AccountCache cache = acc.getCache();
+        DeletedUndo.removed(DeletedUndo.Kind.ACCOUNT, acc.getUsername(), acc, index, active,
+                UndoIcons.player(acc.getUsername(), cache == null ? null : cache.uuid));
 
         minecraft.execute(this::refreshList);
     }
 
+    private boolean restore() {
+        DeletedUndo.Entry e = DeletedUndo.take(DeletedUndo.Kind.ACCOUNT);
+        if (e == null || !(e.value() instanceof Account<?> acc)) return false;
+        List<Account<?>> all = ((AccountsAccessor) Accounts.get()).hontun$accounts();
+        if (!Accounts.get().exists(acc)) {
+            all.add(Math.min(e.index(), all.size()), acc);
+            Accounts.get().save();
+        }
+        minecraft.execute(this::refreshList);
+        return true;
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (SearchKeys.undo(event) && !(getFocused() instanceof EditBox) && restore()) return true;
+        return super.keyPressed(event);
+    }
+
     private void login(Account<?> acc) {
-        if (list != null) savedScroll = list.getScroll();
+        if (busy) return;
+        busy = true;
         status = "Logging in…";
         rebuildWidgets();
         MeteorExecutor.execute(() -> {
             boolean ok = false;
-            try {
-                acc.fetchInfo();
-                ok = acc.login();
-            } catch (Throwable ignored) {}
+            try { ok = acc.fetchInfo() && acc.login(); } catch (Throwable ignored) {}
             boolean fok = ok;
             minecraft.execute(() -> {
-                status = fok ? "Logged in as " + acc.getUsername() : "Login failed";
-                rebuildWidgets();
+                busy = false;
+                if (fok) Accounts.get().save();
+                report(fok ? "Logged in as " + acc.getUsername() : "Login failed");
             });
         });
     }

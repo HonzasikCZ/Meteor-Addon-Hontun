@@ -104,6 +104,8 @@ public class HontunGuiTheme extends GuiTheme {
     private RichTextRenderer textRenderer;
     private RichTextRenderer smogTextRenderer;
     private RichTextRenderer monoTextRenderer;
+    private boolean smogFailed;
+    private boolean monoFailed;
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgTerminal = settings.createGroup("Terminal");
@@ -1163,15 +1165,19 @@ public class HontunGuiTheme extends GuiTheme {
             if (mono != null) return mono;
         }
 
-        if (textRenderer == null) {
-            try {
-                setTextRenderer(new RichTextRenderer(Config.get().font.get()));
-            } catch (Exception e) {
-                HontunGui.LOG.error("Failed to load TextRenderer: ", e);
-            }
-        }
+        if (textRenderer == null) textRenderer = loadRenderer(Config.get().font.get());
+        if (textRenderer == null) textRenderer = loadRenderer(Fonts.DEFAULT_FONT);
 
         return textRenderer;
+    }
+
+    private static RichTextRenderer loadRenderer(FontFace face) {
+        try {
+            return new RichTextRenderer(face);
+        } catch (Exception e) {
+            HontunGui.LOG.error("Failed to load TextRenderer: ", e);
+            return null;
+        }
     }
 
     public void setTextRenderer(RichTextRenderer renderer) {
@@ -1180,12 +1186,12 @@ public class HontunGuiTheme extends GuiTheme {
     }
 
     private RichTextRenderer smogRenderer() {
-        if (smogTextRenderer == null) {
+        if (smogTextRenderer == null && !smogFailed) {
             try {
                 smogTextRenderer = new RichTextRenderer(smogFontFace());
             } catch (Exception e) {
+                smogFailed = true;
                 HontunGui.LOG.error("Failed to load SmogClient SF TextRenderer: ", e);
-                return null;
             }
         }
 
@@ -1213,12 +1219,12 @@ public class HontunGuiTheme extends GuiTheme {
     }
 
     private RichTextRenderer monoRenderer() {
-        if (monoTextRenderer == null) {
+        if (monoTextRenderer == null && !monoFailed) {
             try {
                 monoTextRenderer = new RichTextRenderer(monoFontFace());
             } catch (Exception e) {
+                monoFailed = true;
                 HontunGui.LOG.error("Failed to load Terminal mono TextRenderer: ", e);
-                return null;
             }
         }
 

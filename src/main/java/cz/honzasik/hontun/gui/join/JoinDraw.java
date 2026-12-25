@@ -2,6 +2,7 @@ package cz.honzasik.hontun.gui.join;
 
 import cz.honzasik.hontun.gui.render.RoundedGui;
 import cz.honzasik.hontun.gui.widget.HontunRound;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.utils.HontunFont;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -49,19 +50,18 @@ public final class JoinDraw {
     public static String fit(Font font, String s, float maxW, float scale) {
         if (s == null) return "";
         float max = maxW / scale;
-        String key = s + '\u0000' + Math.round(max);
+        int full = font.width(HontunFont.text(s));
+        if (full <= max) return s;
+        String key = s + '\u0000' + Math.round(max) + '\u0000' + full;
         String cached = FIT.get(key);
         if (cached != null) return cached;
-        String out = s;
-        if (font.width(HontunFont.text(s)) > max) {
-            int lo = 0, hi = s.length();
-            while (lo < hi) {
-                int mid = (lo + hi + 1) >>> 1;
-                if (font.width(HontunFont.text(s.substring(0, mid) + "...")) <= max) lo = mid;
-                else hi = mid - 1;
-            }
-            out = s.substring(0, lo).stripTrailing() + "...";
+        int lo = 0, hi = s.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >>> 1;
+            if (font.width(HontunFont.text(s.substring(0, mid) + "...")) <= max) lo = mid;
+            else hi = mid - 1;
         }
+        String out = s.substring(0, lo).stripTrailing() + "...";
         if (FIT.size() > 64) FIT.clear();
         FIT.put(key, out);
         return out;
@@ -242,6 +242,7 @@ public final class JoinDraw {
         pill(g, gx - 5f, gy - 5f, gw + 10f, gw + 10f, 5f, 0xC8000000);
         outline(g, gx - 5f, gy - 5f, gw + 10f, gw + 10f, 5f, 1f, 0x34FFFFFF);
         int full = Math.max(1, ChunkStatus.FULL.getIndex());
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         for (int x = 0; x < d; x++) {
             for (int z = 0; z < d; z++) {
                 ChunkStatus st = view.get(x, z);
@@ -250,9 +251,10 @@ public final class JoinDraw {
                 else if (st == ChunkStatus.FULL) col = 0xFFE6E9EC;
                 else col = 0xFF000000 | lerpRgb(0x2A2A2C, DIM, st.getIndex() / (float) full);
                 int x0 = gx + x * pitch, y0 = gy + z * pitch;
-                g.fill(x0, y0, x0 + cell, y0 + cell, col);
+                b.fill(x0, y0, x0 + cell, y0 + cell, col);
             }
         }
+        b.flush();
         int c = d / 2;
         if (s.sdf) outline(g, gx + c * pitch - 1.5f, gy + c * pitch - 1.5f, cell + 3f, cell + 3f, 1.5f, 0.75f, 0xC8FFFFFF);
         return gw + 10f;

@@ -1,5 +1,8 @@
 package cz.honzasik.hontun.commands;
 
+import cz.honzasik.hontun.inspect.Out;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
@@ -7,14 +10,20 @@ import cz.honzasik.hontun.copy.Copier;
 import cz.honzasik.hontun.copy.CopyStore;
 import cz.honzasik.hontun.copy.HologramPicker;
 import cz.honzasik.hontun.copy.MenuButton;
+import cz.honzasik.hontun.copy.MenuRecorder;
 import cz.honzasik.hontun.copy.NpcPicker;
 import cz.honzasik.hontun.copy.Recorder;
+import cz.honzasik.hontun.copy.SoundReport;
 import cz.honzasik.hontun.copy.Target;
+import cz.honzasik.hontun.copy.capture.BossbarCapture;
 import cz.honzasik.hontun.copy.capture.MotdPing;
 import cz.honzasik.hontun.copy.capture.SidebarCapture;
 import cz.honzasik.hontun.copy.capture.TabCapture;
+import cz.honzasik.hontun.copy.item.ItemChest;
+import cz.honzasik.hontun.copy.item.ItemCopy;
+import cz.honzasik.hontun.copy.pack.PackCopy;
+import cz.honzasik.hontun.utils.ResourcePackInfo;
 import meteordevelopment.meteorclient.commands.Command;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.commands.SharedSuggestionProvider;
 
@@ -22,11 +31,11 @@ import java.util.List;
 
 public class CopyCommand extends Command {
     public CopyCommand() {
-        super("copy", "Copies the tab list, sidebar scoreboard, holograms, menus, NPCs or MOTD into configs for TAB, DecentHolograms, FancyHolograms, CMI, DeluxeMenus, zMenu, FancyNpcs, Citizens, server.properties, MiniMOTD and Velocity, and the MOTD also as MiniMessage and hex color text.");
+        super("copy", "Copies the tab list, sidebar scoreboard, boss bars, holograms, menus, NPCs or MOTD into configs for TAB, DecentHolograms, FancyHolograms, PhoenixHolograms, CMI, DeluxeMenus, zMenu, FancyNpcs, Citizens, PhoenixNPCs, server.properties, MiniMOTD and Velocity, and the MOTD also as MiniMessage and hex color text. Items go into a client-side item chest, the last sounds the server played can be copied as /playsound, and the server's resource pack can be saved for Nexo and ItemsAdder with its items, glyphs and blocks.");
     }
 
     @Override
-    public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+    public void build(LiteralArgumentBuilder builder) {
         builder.then(literal("tab")
             .executes(ctx -> {
                 tab(null);
@@ -44,6 +53,16 @@ public class CopyCommand extends Command {
             })
             .then(config(Target.Kind.SCOREBOARD).executes(ctx -> {
                 scoreboard(StringArgumentType.getString(ctx, "config"));
+                return SINGLE_SUCCESS;
+            })));
+
+        builder.then(literal("bossbar")
+            .executes(ctx -> {
+                bossbar(null);
+                return SINGLE_SUCCESS;
+            })
+            .then(config(Target.Kind.BOSSBAR).executes(ctx -> {
+                bossbar(StringArgumentType.getString(ctx, "config"));
                 return SINGLE_SUCCESS;
             })));
 
@@ -105,6 +124,52 @@ public class CopyCommand extends Command {
                     info("The Copy menu button is off.");
                 }
                 return SINGLE_SUCCESS;
+            }))
+            .then(literal("record").executes(ctx -> {
+                recordMenus();
+                return SINGLE_SUCCESS;
+            })));
+
+        builder.then(literal("sound").executes(ctx -> {
+            if (mc.level == null || mc.getConnection() == null) error("Not connected to a server.");
+            else info(SoundReport.build());
+            return SINGLE_SUCCESS;
+        }));
+
+        builder.then(literal("item")
+            .then(literal("this").executes(ctx -> {
+                ItemCopy.INSTANCE.copyHeld();
+                return SINGLE_SUCCESS;
+            }))
+            .then(literal("on").executes(ctx -> {
+                ItemCopy.INSTANCE.setEnabled(true);
+                return SINGLE_SUCCESS;
+            }))
+            .then(literal("off").executes(ctx -> {
+                ItemCopy.INSTANCE.setEnabled(false);
+                return SINGLE_SUCCESS;
+            }))
+            .then(literal("toggle").executes(ctx -> {
+                ItemCopy.INSTANCE.toggle();
+                return SINGLE_SUCCESS;
+            }))
+            .then(literal("load").executes(ctx -> {
+                ItemCopy.INSTANCE.loadLast();
+                return SINGLE_SUCCESS;
+            }))
+            .then(literal("menu").executes(ctx -> {
+                ItemChest.get().open();
+                return SINGLE_SUCCESS;
+            })));
+
+        builder.then(literal("pack")
+            .executes(ctx -> {
+                pack(null);
+                return SINGLE_SUCCESS;
+            })
+            .then(config(Target.Kind.PACK).executes(ctx -> {
+                pack(StringArgumentType.getString(ctx, "config"));
+                return SINGLE_SUCCESS;
             })));
 
         builder.then(literal("motd").executes(ctx -> {
@@ -113,7 +178,7 @@ public class CopyCommand extends Command {
         }));
     }
 
-    private static RequiredArgumentBuilder<ClientSuggestionProvider, String> config(Target.Kind kind) {
+    private static RequiredArgumentBuilder config(Target.Kind kind) {
         return argument("config", StringArgumentType.word())
             .suggests((ctx, sb) -> SharedSuggestionProvider.suggest(Target.labels(kind), sb));
     }
@@ -133,6 +198,8 @@ public class CopyCommand extends Command {
                 case MENU -> "menus";
                 case MOTD -> "MOTD";
                 case NPCS -> "NPC";
+                case BOSSBAR -> "boss bar";
+                case PACK -> "resource pack";
             };
             error("%s has no %s config. Use one of: %s.", t.label, what, String.join(", ", Target.labels(kind)));
             return null;
@@ -162,6 +229,7 @@ public class CopyCommand extends Command {
                 return;
             }
             Copier.Report report = Copier.tab(targets, TabCapture.take(), result.tab());
+            Recorder.INSTANCE.exported(report);
             if (report.error() != null) {
                 error(report.error());
                 return;
@@ -179,12 +247,30 @@ public class CopyCommand extends Command {
                 return;
             }
             Copier.Report report = Copier.scoreboard(targets, SidebarCapture.take(), result.sidebar());
+            Recorder.INSTANCE.exported(report);
             if (report.error() != null) {
                 error(report.error());
                 return;
             }
             info(Copier.describe("Scoreboard copied", report));
         });
+    }
+
+    private void bossbar(String raw) {
+        List<Target> targets = targets(Target.Kind.BOSSBAR, raw);
+        if (targets == null) return;
+        if (mc.level == null || mc.getConnection() == null) {
+            error("Not connected to a server.");
+            return;
+        }
+        BossbarCapture.Snapshot snap = BossbarCapture.take();
+        Copier.Report report = Copier.bossbar(targets, snap);
+        if (report.error() != null) {
+            error(report.error());
+            return;
+        }
+        int bars = snap.bars().size();
+        info(Copier.describe(bars == 1 ? "Boss bar copied" : bars + " boss bars copied", report));
     }
 
     private void holograms(String raw) {
@@ -194,11 +280,8 @@ public class CopyCommand extends Command {
             error("Not connected to a server.");
             return;
         }
-        boolean npcs = NpcPicker.INSTANCE.active();
         HologramPicker.INSTANCE.start(targets);
-        if (npcs) info("Hologram copy mode is on for %s, NPC copy mode is off.", names(targets));
-        else info("Hologram copy mode is on for %s.", names(targets));
-        info(HologramPicker.hint());
+        info(hint(HologramPicker.hint(), targets));
     }
 
     private void npc(String raw) {
@@ -208,11 +291,13 @@ public class CopyCommand extends Command {
             error("Not connected to a server.");
             return;
         }
-        boolean holograms = HologramPicker.INSTANCE.active();
         NpcPicker.INSTANCE.start(targets);
-        if (holograms) info("NPC copy mode is on for %s, hologram copy mode is off.", names(targets));
-        else info("NPC copy mode is on for %s.", names(targets));
-        info(NpcPicker.hint());
+        info(hint(NpcPicker.hint(), targets));
+    }
+
+    private static Component hint(Component text, List<Target> targets) {
+        Component hover = Out.kv("For", Out.value(names(targets)));
+        return text.copy().withStyle(s -> s.withHoverEvent(new HoverEvent.ShowText(hover)));
     }
 
     private static String names(List<Target> targets) {
@@ -222,6 +307,39 @@ public class CopyCommand extends Command {
             names.append(t.label);
         }
         return names.toString();
+    }
+
+    private void recordMenus() {
+        if (MenuRecorder.INSTANCE.active()) {
+            MenuRecorder.INSTANCE.stop();
+            return;
+        }
+        if (mc.level == null || mc.getConnection() == null) {
+            error("Not connected to a server.");
+            return;
+        }
+        MenuRecorder.INSTANCE.start();
+        info("Recording menus. Walk through them as usual, the buttons you click get linked. Run the command again to save them.");
+    }
+
+    private void pack(String raw) {
+        List<Target> targets = targets(Target.Kind.PACK, raw);
+        if (targets == null) return;
+        if (mc.level == null || mc.getConnection() == null) {
+            error("Not connected to a server.");
+            return;
+        }
+        List<ResourcePackInfo.Pack> packs = PackCopy.loaded();
+        if (packs.isEmpty()) {
+            error("No resource pack from the server is loaded.");
+            return;
+        }
+        boolean started = PackCopy.start(packs, targets, result -> {
+            if (result.error() != null) error("Could not copy the resource pack (%s).", result.error());
+            else info(Copier.describe(result.what(), result.report()));
+        });
+        if (started) info("Copying the resource pack for %s, it can take a while...", names(targets).replace(", ", " and "));
+        else error("Already copying the resource pack, wait a moment.");
     }
 
     private void motd() {

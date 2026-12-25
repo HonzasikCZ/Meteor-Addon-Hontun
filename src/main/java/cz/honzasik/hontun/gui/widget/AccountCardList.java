@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.gui.widget;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import cz.honzasik.hontun.utils.HontunSkins;
 import cz.honzasik.hontun.utils.HontunTheme;
 import meteordevelopment.meteorclient.systems.accounts.Account;
@@ -40,13 +41,6 @@ public class AccountCardList extends ObjectSelectionList<AccountCardList.Account
     }
 
     @Override protected void extractListSeparators(GuiGraphicsExtractor g) {}
-
-    @Override
-    protected void extractScrollbar(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        if (!HontunTheme.modern() || !scrollable()) { super.extractScrollbar(g, mouseX, mouseY); return; }
-        HontunShapes.scrollbar(g, scrollBarX(), getY(), getBottom(), scrollbarWidth(),
-                scrollBarY(), scrollerHeight());
-    }
 
     @Override
     protected void extractSelection(GuiGraphicsExtractor g, AccountEntry e, int outlineColor) {
@@ -148,6 +142,7 @@ public class AccountCardList extends ObjectSelectionList<AccountCardList.Account
 
         @Override
         public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+            if (e.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
             int bx = delX(), by = delY();
 
             if (e.x() >= bx && e.x() < bx + DEL && e.y() >= by && e.y() < by + DEL) {

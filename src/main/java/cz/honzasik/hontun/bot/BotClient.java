@@ -112,6 +112,7 @@ import org.slf4j.Logger;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.security.PublicKey;
@@ -129,6 +130,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -153,6 +155,8 @@ public final class BotClient {
     private static final int LOAD_READY = 3;
     private static final int LOAD_DONE = 4;
     private static final BotObserver[] NO_OBSERVERS = new BotObserver[0];
+    private static final int NAME_CAP = 256;
+    private static final Map<String, String> NAMES = new ConcurrentHashMap<>();
     private static final GameProtocols.Context PLAY_CONTEXT = new GameProtocols.Context() {
         public boolean hasInfiniteMaterials() {
             return true;
@@ -610,7 +614,7 @@ public final class BotClient {
             Optional<ResolvedServerAddress> r = ServerNameResolver.DEFAULT.resolveAddress(new ServerAddress(host, port));
             if (r.isPresent()) {
                 target = r.get().asInetSocketAddress();
-                handshakeHost = target.getHostName();
+                handshakeHost = hostName(target);
                 handshakePort = target.getPort();
             } else {
                 error = BotDisconnect.of(BotDisconnect.Kind.RESOLVE_FAILED, "Unknown host " + host, null);
@@ -644,6 +648,14 @@ public final class BotClient {
             event(BotEvent.RESOLVED, t.getAddress().getHostAddress() + ":" + t.getPort());
             connect(gen, t, p, hh, hp, transfer);
         });
+    }
+
+    private static String hostName(InetSocketAddress target) {
+        String shown = target.getHostString();
+        InetAddress address = target.getAddress();
+        if (address == null || !shown.equals(address.getHostAddress())) return shown;
+        if (NAMES.size() >= NAME_CAP) NAMES.clear();
+        return NAMES.computeIfAbsent(shown, k -> target.getHostName());
     }
 
     private void connect(int gen, InetSocketAddress target, InetSocketAddress proxyAddress, String handshakeHost, int handshakePort, boolean transfer) {
@@ -982,16 +994,7 @@ public final class BotClient {
                 RegistryAccess.Frozen result = null;
                 Throwable error = null;
                 try {
-                    KnownPacksManager kp = knownPacks;
-                    if (col == null) {
-                        result = base;
-                    } else if (kp == null) {
-                        result = col.collectGameRegistries(ResourceProvider.EMPTY, base, syncedOnly);
-                    } else {
-                        try (CloseableResourceManager manager = kp.createResourceManager()) {
-                            result = col.collectGameRegistries(manager, base, syncedOnly);
-                        }
-                    }
+                    result = col == null ? base : collect(col, base, syncedOnly);
                 } catch (Throwable t) {
                     error = t;
                 }
@@ -1002,6 +1005,20 @@ public final class BotClient {
             });
         } catch (RejectedExecutionException e) {
             fail(BotDisconnect.of(BotDisconnect.Kind.PROTOCOL_ERROR, "The bot registry worker is busy", e));
+        }
+    }
+
+    private RegistryAccess.Frozen collect(RegistryDataCollector col, RegistryAccess.Frozen base, boolean syncedOnly) {
+        KnownPacksManager kp = knownPacks;
+        try {
+            if (kp == null) return col.collectGameRegistries(ResourceProvider.EMPTY, base, syncedOnly);
+            try (CloseableResourceManager manager = kp.createResourceManager()) {
+                return col.collectGameRegistries(manager, base, syncedOnly);
+            }
+        } catch (RuntimeException e) {
+            if (!syncedOnly) throw e;
+            LOG.warn("[Hontun] Bot {} needs the server's own tags: {}", id, e.toString());
+            return collect(col, base, false);
         }
     }
 
@@ -1201,6 +1218,7 @@ public final class BotClient {
     }
 
     private void reconfigure(BotConnection c) {
+        clearOutbox();
         int offset = lastSeen.getAndClearOffset();
         if (offset > 0) c.send(new ServerboundChatAckPacket(offset));
         RegistryAccess.Frozen previous = playRegistries;
@@ -1239,6 +1257,10 @@ public final class BotClient {
         UUID packId = push.id();
         String url = push.url();
         event(BotEvent.RESOURCE_PACK, (push.required() ? "required " : "") + (url == null ? "" : url.length() > 512 ? url.substring(0, 512) : url));
+        try {
+            cz.honzasik.hontun.utils.PackScan.request(packId, url, push.hash());
+        } catch (Throwable ignored) {
+        }
         ServerboundResourcePackPacket.Action answer;
         if (!options.acceptPacks) {
             answer = validPackUrl(url) ? ServerboundResourcePackPacket.Action.DECLINED : ServerboundResourcePackPacket.Action.INVALID_URL;
@@ -1300,6 +1322,8 @@ public final class BotClient {
         connection = null;
         c.close(BotDisconnect.of(BotDisconnect.Kind.TRANSFERRED, "Transferring to " + dest, null));
         resetSession();
+        clearOutbox();
+        clearPendingLines();
         begin(h, toPort, true);
     }
 
@@ -1487,8 +1511,7 @@ public final class BotClient {
         connection = null;
         if (c != null && c.open()) c.close(d);
         resetSession();
-        Packet<?> p;
-        while ((p = outbox.poll()) != null) outboxSize.decrementAndGet();
+        clearOutbox();
         clearPendingLines();
         setPhase(BotPhase.CLOSED);
         BotObserver[] obs = observers;
@@ -1504,6 +1527,10 @@ public final class BotClient {
             BotThreads.registry().execute(() -> knownPacks = null);
         } catch (RejectedExecutionException ignored) {
         }
+    }
+
+    private void clearOutbox() {
+        while (outbox.poll() != null) outboxSize.decrementAndGet();
     }
 
     private void resetSession() {

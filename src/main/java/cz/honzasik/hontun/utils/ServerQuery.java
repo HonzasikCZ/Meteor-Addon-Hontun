@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -92,6 +93,13 @@ public final class ServerQuery {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    public static String version() {
+        InetSocketAddress at = current();
+        if (at == null || at.getAddress() == null) return null;
+        Result r = peek(at.getAddress().getHostAddress(), at.getPort()).result();
+        return r == null || !r.open() || r.version().isBlank() ? null : r.version();
     }
 
     private static String key(String host, int port) {
@@ -205,7 +213,7 @@ public final class ServerQuery {
                 }
             }
         } else if (!pluginsRaw.isBlank()) {
-            hidden = pluginsRaw.toLowerCase().contains(" on ");
+            hidden = pluginsRaw.toLowerCase(Locale.ROOT).contains(" on ");
         }
         for (int i = 0; i < plugins.size(); i++) {
             Plugin p = plugins.get(i);

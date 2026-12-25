@@ -93,6 +93,11 @@ public class TimeRangeArgumentType implements ArgumentType<TickTimeRange> {
     }
 
     @Override
+    public int hashCode() {
+        return TimeRangeArgumentType.class.hashCode();
+    }
+
+    @Override
     public String toString() {
         return "timeRange()";
     }

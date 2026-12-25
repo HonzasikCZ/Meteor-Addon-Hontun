@@ -10,6 +10,7 @@ import cz.honzasik.hontun.copy.StyledText;
 import cz.honzasik.hontun.copy.capture.TabCapture;
 import cz.honzasik.hontun.mixin.client.copy.PlayerTabOverlayAccessor;
 import cz.honzasik.hontun.utils.Oversize;
+import cz.honzasik.hontun.utils.PackGlyphs;
 import net.minecraft.Optionull;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -36,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -89,6 +91,9 @@ public final class TabInspector {
         PlayerTabOverlayAccessor overlay = (PlayerTabOverlayAccessor) mc.gui.hud.getTabList();
         Component header = overlay.hontun$header();
         Component footer = overlay.hontun$footer();
+        boolean glyphsReady = PackGlyphs.ready(Raw.GLYPHS_MS);
+        Set<String> glyphs = new LinkedHashSet<>(PackGlyphs.names(header));
+        glyphs.addAll(PackGlyphs.names(footer));
 
         List<PlayerInfo> listed = conn.getListedOnlinePlayers().stream().sorted(ORDER).toList();
         Set<UUID> listedIds = new HashSet<>();
@@ -164,6 +169,7 @@ public final class TabInspector {
         int empty = 0;
         for (PlayerInfo p : shownInTab) {
             Detail d = detail(p, list, scoreboard);
+            glyphs.addAll(PackGlyphs.names(d.shown));
             log.append(i).append(". ").append(d.log).append('\n');
             boolean blank = Raw.looksEmpty(StyledText.of(d.shown));
             if (blank && d.kind.fake) {
@@ -201,6 +207,7 @@ public final class TabInspector {
                 + (hidden.size() > MAX_HIDDEN_LOGGED ? "first " + MAX_HIDDEN_LOGGED + " in the client log, the rest in " + Oversize.where(OVERSIZE) : "in the client log") + ")"));
         }
 
+        Raw.glyphs(block, log, glyphsReady, glyphs);
         block.note("Hover an entry for details, click to copy it. Full dump in the client log.");
         Hontun.LOG.info(log.toString());
         return block.render();
@@ -283,6 +290,8 @@ public final class TabInspector {
             }
         }
 
+        Raw.glyphs(hover, shown);
+
         String log = "name=" + Raw.escape(name) + " uuid=" + profile.id() + " kind=" + kind.label
             + " order=" + p.getTabListOrder() + " mode=" + p.getGameMode().getName() + " ping=" + p.getLatency()
             + " team=" + (team == null ? "-" : Raw.escape(team.getName())) + " chatKey=" + (chat == null ? "none" : chatKey(chat))
@@ -340,7 +349,11 @@ public final class TabInspector {
         return new Skin(url, slim, textures.signature() != null, true, profileId, profileName);
     }
 
-    private static String plugin(int layoutSlots, Scoreboard scoreboard) {
+    public static boolean layoutSlot(UUID id) {
+        return id != null && id.getMostSignificantBits() == 0L && id.getLeastSignificantBits() >= 1 && id.getLeastSignificantBits() <= TabCapture.MAX_ENTRIES;
+    }
+
+    public static String plugin(int layoutSlots, Scoreboard scoreboard) {
         List<String> found = new ArrayList<>();
         boolean tab = layoutSlots > 0;
         for (Objective o : scoreboard.getObjectives()) if (TAB_OBJECTIVES.contains(o.getName())) tab = true;
@@ -361,6 +374,7 @@ public final class TabInspector {
         MutableComponent out = Raw.copyable(shown, text, what);
         if (lines.size() > 1) out.append(Out.sep()).append(Out.muted(lines.size() + " lines"));
         MutableComponent hover = Out.text(what).append(Component.literal("\n")).append(Raw.inert(text));
+        Raw.glyphs(hover, text);
         return out.withStyle(s -> s.withHoverEvent(new HoverEvent.ShowText(hover)));
     }
 

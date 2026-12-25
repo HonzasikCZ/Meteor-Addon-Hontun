@@ -229,6 +229,12 @@ public class HVanillaClickStyle extends ClickStyle {
     }
 
     @Override
+    public double foldBottom(HontunGuiTheme t, double top, double bottom) {
+        int y = snap(top);
+        return y + floorTo(snap(bottom) - y, 4 * unit()) - unit();
+    }
+
+    @Override
     public double windowAlpha(double raw, boolean light) {
         return light ? Math.max(0.9, 0.7 + 0.3 * raw) : Math.max(0.72, 0.95 * raw);
     }
@@ -796,6 +802,14 @@ public class HVanillaClickStyle extends ClickStyle {
     }
 
     @Override
+    public void scrollbarThumb(WHontunView v, double[] out) {
+        out[0] = v.barX();
+        out[1] = v.barY();
+        out[2] = v.barWidth();
+        out[3] = Math.max(8 * u(v.theme()), v.barHeight());
+    }
+
+    @Override
     public void paintScrollbar(WHontunView v, GuiRenderer renderer, double mouseX, double mouseY) {
         if (!v.scrollable() || !v.hasScrollBar) return;
 
@@ -811,7 +825,7 @@ public class HVanillaClickStyle extends ClickStyle {
         int ty = snap(v.barY());
         int th = Math.max(8 * p, snap(v.barY() + v.barHeight()) - ty);
 
-        if (v.isFocused()) {
+        if (v.focused) {
             PixelCanvas.fill(lx, ty, lw, th, opaque(hot));
             PixelCanvas.sunk(lx, ty, lw, th, opaque(accentEdge), opaque(bevel));
         } else if (v.barHovered()) {

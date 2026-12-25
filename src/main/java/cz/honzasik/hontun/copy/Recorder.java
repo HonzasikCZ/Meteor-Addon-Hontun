@@ -37,17 +37,16 @@ public final class Recorder {
         final List<Long> starts = new ArrayList<>();
 
         void add(StyledText value, long now) {
-            String key = value.key();
-            if (!keys.isEmpty() && keys.getLast().equals(key)) return;
+            if (!values.isEmpty() && values.getLast().equals(value)) return;
             values.add(value);
-            keys.add(key);
+            keys.add(value.key());
             starts.add(now);
         }
     }
 
     private enum State { STATIC, DYNAMIC, CYCLE, OPEN }
 
-    private record Verdict(State state, Motion.Anim anim, boolean settled) {}
+    private record Verdict(State state, int period, boolean settled) {}
 
     private boolean subscribed;
     private Target.Kind kind;
@@ -58,11 +57,28 @@ public final class Recorder {
     private final Set<Integer> footerCounts = new HashSet<>();
     private final Set<Integer> sidebarCounts = new HashSet<>();
     private boolean sawSidebar;
+    private boolean failed;
 
     private Recorder() {}
 
     public boolean busy() {
         return done != null;
+    }
+
+    public Target.Kind kind() {
+        return kind;
+    }
+
+    public long startedAt() {
+        return start;
+    }
+
+    public boolean failed() {
+        return failed;
+    }
+
+    public void exported(Copier.Report report) {
+        failed = report.error() != null || !report.wrote();
     }
 
     public void start(Target.Kind kind, Consumer<Result> done) {
@@ -116,10 +132,13 @@ public final class Recorder {
     private void finish(Result result) {
         Consumer<Result> callback = done;
         done = null;
+        failed = result.error() != null;
+        tracks.clear();
         if (callback == null) return;
         try {
             callback.accept(result);
         } catch (Throwable t) {
+            failed = true;
             Hontun.LOG.warn("[Hontun] copy export failed", t);
         }
     }
@@ -206,7 +225,7 @@ public final class Recorder {
         Track t = tracks.get(key);
         if (t == null) return null;
         Verdict v = verdict(t);
-        if (v.state() == State.CYCLE) return v.anim();
+        if (v.state() == State.CYCLE) return expand(t, v.period(), start);
         if (v.state() == State.DYNAMIC || v.state() == State.OPEN) {
             notes.add(label + " kept changing without repeating (probably a placeholder), its current value was copied");
         }
@@ -215,20 +234,19 @@ public final class Recorder {
 
     private Verdict verdict(Track t) {
         int len = t.keys.size();
-        if (len <= 1) return new Verdict(State.STATIC, null, true);
+        if (len <= 1) return new Verdict(State.STATIC, 0, true);
         int period = period(t);
         if (period > 0) {
-            Motion.Anim anim = expand(t, period, start);
             boolean twice = len - period >= period;
-            return new Verdict(State.CYCLE, anim, twice);
+            return new Verdict(State.CYCLE, period, twice);
         }
         if (len >= 6 && new HashSet<>(t.keys).size() == len) {
             long[] d = new long[len - 2];
             for (int j = 1; j < len - 1; j++) d[j - 1] = t.starts.get(j + 1) - t.starts.get(j);
             Arrays.sort(d);
-            return new Verdict(State.DYNAMIC, null, d[d.length / 2] >= 900);
+            return new Verdict(State.DYNAMIC, 0, d[d.length / 2] >= 900);
         }
-        return new Verdict(State.OPEN, null, false);
+        return new Verdict(State.OPEN, 0, false);
     }
 
     private static int period(Track t) {

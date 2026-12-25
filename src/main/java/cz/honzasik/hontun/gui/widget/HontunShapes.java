@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.gui.widget;
 
+import cz.honzasik.hontun.gui.render.pixel.QuadBatchState;
 import cz.honzasik.hontun.utils.HontunTheme;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -16,25 +17,51 @@ public final class HontunShapes {
         default void hgradient(int x1, int y1, int x2, int y2, int leftArgb, int rightArgb) {
             fill(x1, y1, x2, y2, leftArgb);
         }
+    }
 
-        static Fill of(GuiGraphicsExtractor g) {
-            return new Fill() {
-                @Override
-                public void fill(int x1, int y1, int x2, int y2, int argb) {
-                    g.fill(x1, y1, x2, y2, argb);
-                }
+    public static final class Batch implements Fill {
+        private final GuiGraphicsExtractor g;
+        private QuadBatchState.Builder quads;
 
-                @Override
-                public void gradient(int x1, int y1, int x2, int y2, int topArgb, int bottomArgb) {
-                    g.fillGradient(x1, y1, x2, y2, topArgb, bottomArgb);
-                }
-            };
+        public Batch(GuiGraphicsExtractor g) {
+            this.g = g;
         }
+
+        @Override
+        public void fill(int x1, int y1, int x2, int y2, int argb) {
+            quads().add(Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2), argb);
+        }
+
+        @Override
+        public void gradient(int x1, int y1, int x2, int y2, int topArgb, int bottomArgb) {
+            quads().add(x1, y1, x2, y2, topArgb, bottomArgb);
+        }
+
+        public void flush() {
+            if (quads == null) return;
+            quads.submit(g);
+            quads = null;
+        }
+
+        private QuadBatchState.Builder quads() {
+            if (quads == null) quads = QuadBatchState.builder(32);
+            return quads;
+        }
+    }
+
+    public static void boxClipped(GuiGraphicsExtractor g, int x, int y, int w, int h,
+                                  int cutTL, int cutBR, int fillArgb, int outlineArgb) {
+        Batch b = new Batch(g);
+        fillClipped(b, x, y, w, h, cutTL, cutBR, fillArgb);
+        outlineClipped(b, x, y, w, h, cutTL, cutBR, outlineArgb);
+        b.flush();
     }
 
     public static void fillClipped(GuiGraphicsExtractor g, int x, int y, int w, int h,
                                    int cutTL, int cutBR, int argb) {
-        fillClipped(Fill.of(g), x, y, w, h, cutTL, cutBR, argb);
+        Batch b = new Batch(g);
+        fillClipped(b, x, y, w, h, cutTL, cutBR, argb);
+        b.flush();
     }
 
     public static void fillClipped(Fill g, int x, int y, int w, int h,
@@ -58,7 +85,9 @@ public final class HontunShapes {
 
     public static void outlineClipped(GuiGraphicsExtractor g, int x, int y, int w, int h,
                                       int cutTL, int cutBR, int argb) {
-        outlineClipped(Fill.of(g), x, y, w, h, cutTL, cutBR, argb);
+        Batch b = new Batch(g);
+        outlineClipped(b, x, y, w, h, cutTL, cutBR, argb);
+        b.flush();
     }
 
     public static void outlineClipped(Fill g, int x, int y, int w, int h,
@@ -81,7 +110,9 @@ public final class HontunShapes {
 
     public static void glow(GuiGraphicsExtractor g, int x, int y, int w, int h,
                             int cut, int rgb, int layers, int baseAlpha) {
-        glow(Fill.of(g), x, y, w, h, cut, rgb, layers, baseAlpha);
+        Batch b = new Batch(g);
+        glow(b, x, y, w, h, cut, rgb, layers, baseAlpha);
+        b.flush();
     }
 
     public static void glow(Fill g, int x, int y, int w, int h,
@@ -93,7 +124,9 @@ public final class HontunShapes {
     }
 
     public static void brackets(GuiGraphicsExtractor g, int x, int y, int w, int h, int len, int argb) {
-        brackets(Fill.of(g), x, y, w, h, len, argb);
+        Batch b = new Batch(g);
+        brackets(b, x, y, w, h, len, argb);
+        b.flush();
     }
 
     public static void brackets(Fill g, int x, int y, int w, int h, int len, int argb) {
@@ -104,15 +137,17 @@ public final class HontunShapes {
     }
 
     public static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h, int cut) {
-        glow(g, x, y, w, h, cut, HontunTheme.accent(), 3, 0x50);
-        fillClipped(g, x, y, w, h, cut, cut, HontunTheme.argb(0xF2, HontunTheme.base()));
-        outlineClipped(g, x, y, w, h, cut, cut, HontunTheme.argb(0xC0, HontunTheme.accent()));
-        brackets(g, x, y, w, h, 8, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+        Batch b = new Batch(g);
+        glow(b, x, y, w, h, cut, HontunTheme.accent(), 3, 0x50);
+        fillClipped(b, x, y, w, h, cut, cut, HontunTheme.argb(0xF2, HontunTheme.base()));
+        outlineClipped(b, x, y, w, h, cut, cut, HontunTheme.argb(0xC0, HontunTheme.accent()));
+        brackets(b, x, y, w, h, 8, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+        b.flush();
     }
 
     public static void iconFrame(GuiGraphicsExtractor g, int x, int y, int size) {
-        fillClipped(g, x, y, size, size, 3, 3, HontunTheme.argb(0xFF, HontunTheme.crust()));
-        outlineClipped(g, x, y, size, size, 3, 3, HontunTheme.argb(0x80, HontunTheme.overlay0()));
+        boxClipped(g, x, y, size, size, 3, 3, HontunTheme.argb(0xFF, HontunTheme.crust()),
+                HontunTheme.argb(0x80, HontunTheme.overlay0()));
     }
 
     public static void row(GuiGraphicsExtractor g, int x, int y, int w, int h,
@@ -120,22 +155,26 @@ public final class HontunShapes {
         int cut = 6;
         int fillRgb = active ? HontunTheme.surface1() : HontunTheme.surface0();
         int fillA = active ? 0xF0 : (hovered ? 0xE0 : 0xB0);
-        fillClipped(g, x, y, w, h, cut, cut, HontunTheme.argb(fillA, fillRgb));
+        Batch b = new Batch(g);
+        fillClipped(b, x, y, w, h, cut, cut, HontunTheme.argb(fillA, fillRgb));
 
         int borderRgb = active ? HontunTheme.accent() : (hovered ? HontunTheme.accentLo() : HontunTheme.overlay0());
         int borderA = active ? 0xFF : (hovered ? 0xC0 : 0x50);
-        outlineClipped(g, x, y, w, h, cut, cut, HontunTheme.argb(borderA, borderRgb));
+        outlineClipped(b, x, y, w, h, cut, cut, HontunTheme.argb(borderA, borderRgb));
 
         if (active) {
-            leftBarClipped(g, x, y, h, cut,
+            leftBarClipped(b, x, y, h, cut,
                     HontunTheme.argb(0xFF, HontunTheme.accentHi()),
                     HontunTheme.argb(0xFF, HontunTheme.accentLo()));
         }
+        b.flush();
     }
 
     public static void leftBarClipped(GuiGraphicsExtractor g, int x, int y, int h, int cut,
                                       int topArgb, int botArgb) {
-        leftBarClipped(Fill.of(g), x, y, h, cut, topArgb, botArgb);
+        Batch b = new Batch(g);
+        leftBarClipped(b, x, y, h, cut, topArgb, botArgb);
+        b.flush();
     }
 
     public static void leftBarClipped(Fill g, int x, int y, int h, int cut,
@@ -150,15 +189,17 @@ public final class HontunShapes {
 
     public static void groupBox(GuiGraphicsExtractor g, int x, int y, int w, int h, int labelW) {
         int cut = 5;
-        int b = HontunTheme.argb(0x70, HontunTheme.overlay0());
+        int c = HontunTheme.argb(0x70, HontunTheme.overlay0());
         int gap = labelW + 6;
-        g.fill(x + cut, y, x + 8, y + 1, b);
-        g.fill(x + 8 + gap, y, x + w, y + 1, b);
-        g.fill(x, y + h - 1, x + w - cut, y + h, b);
-        g.fill(x, y + cut, x + 1, y + h, b);
-        g.fill(x + w - 1, y, x + w, y + h - cut, b);
-        for (int i = 0; i < cut; i++) g.fill(x + cut - i - 1, y + i, x + cut - i, y + i + 1, b);
-        for (int i = 0; i < cut; i++) g.fill(x + w - cut + i, y + h - 1 - i, x + w - cut + i + 1, y + h - i, b);
+        Batch b = new Batch(g);
+        b.fill(x + cut, y, x + 8, y + 1, c);
+        b.fill(x + 8 + gap, y, x + w, y + 1, c);
+        b.fill(x, y + h - 1, x + w - cut, y + h, c);
+        b.fill(x, y + cut, x + 1, y + h, c);
+        b.fill(x + w - 1, y, x + w, y + h - cut, c);
+        for (int i = 0; i < cut; i++) b.fill(x + cut - i - 1, y + i, x + cut - i, y + i + 1, c);
+        for (int i = 0; i < cut; i++) b.fill(x + w - cut + i, y + h - 1 - i, x + w - cut + i + 1, y + h - i, c);
+        b.flush();
     }
 
     public static void titleChip(GuiGraphicsExtractor g, Font f, int cxMid, int panelTop, Component title) {
@@ -166,13 +207,15 @@ public final class HontunShapes {
         int w = tw + 34, h = 16;
         int x = cxMid - w / 2, y = panelTop - h / 2;
 
-        fillClipped(g, x, y, w, h, 7, 7, HontunTheme.argb(0xFF, HontunTheme.crust()));
-        outlineClipped(g, x, y, w, h, 7, 7, HontunTheme.argb(0xFF, HontunTheme.accent()));
-        glow(g, x, y, w, h, 7, HontunTheme.accent(), 2, 0x50);
+        Batch b = new Batch(g);
+        fillClipped(b, x, y, w, h, 7, 7, HontunTheme.argb(0xFF, HontunTheme.crust()));
+        outlineClipped(b, x, y, w, h, 7, 7, HontunTheme.argb(0xFF, HontunTheme.accent()));
+        glow(b, x, y, w, h, 7, HontunTheme.accent(), 2, 0x50);
 
         int mid = y + h / 2;
-        g.fill(x + 8, mid, x + 13, mid + 1, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
-        g.fill(x + w - 13, mid, x + w - 8, mid + 1, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+        b.fill(x + 8, mid, x + 13, mid + 1, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+        b.fill(x + w - 13, mid, x + w - 8, mid + 1, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+        b.flush();
 
         g.text(f, title, cxMid - tw / 2, y + 4, HontunTheme.argb(0xFF, HontunTheme.textLight()), true);
     }
@@ -196,26 +239,28 @@ public final class HontunShapes {
             return;
         }
 
-        g.fill(x, top, x + w, bot, HontunTheme.argb(0x60, HontunTheme.crust()));
+        Batch b = new Batch(g);
+        b.fill(x, top, x + w, bot, HontunTheme.argb(0x60, HontunTheme.crust()));
 
         if (HontunTheme.modern2()) {
             int cut = Math.min(3, w / 2);
-            glow(g, x, thumbTop, w, thumbH, cut, HontunTheme.accent(), 1, 0x60);
-            fillClipped(g, x, thumbTop, w, thumbH, cut, cut, HontunTheme.argb(0xE0, HontunTheme.accentLo()));
-            outlineClipped(g, x, thumbTop, w, thumbH, cut, cut,
+            glow(b, x, thumbTop, w, thumbH, cut, HontunTheme.accent(), 1, 0x60);
+            fillClipped(b, x, thumbTop, w, thumbH, cut, cut, HontunTheme.argb(0xE0, HontunTheme.accentLo()));
+            outlineClipped(b, x, thumbTop, w, thumbH, cut, cut,
                     HontunTheme.argb(0xFF, HontunTheme.accentHi()));
 
             int mid = x + w / 2;
-            g.fill(mid, thumbTop + 4, mid + 1, thumbTop + thumbH - 4,
+            b.fill(mid, thumbTop + 4, mid + 1, thumbTop + thumbH - 4,
                     HontunTheme.argb(0x80, HontunTheme.accentHi()));
         } else {
-            g.fillGradient(x + 1, thumbTop, x + w - 1, thumbTop + thumbH,
+            b.gradient(x + 1, thumbTop, x + w - 1, thumbTop + thumbH,
                     HontunTheme.argb(0xFF, HontunTheme.accentHi()),
                     HontunTheme.argb(0xFF, HontunTheme.accentLo()));
-            g.fillGradient(x, thumbTop + 1, x + w, thumbTop + thumbH - 1,
+            b.gradient(x, thumbTop + 1, x + w, thumbTop + thumbH - 1,
                     HontunTheme.argb(0xFF, HontunTheme.accentHi()),
                     HontunTheme.argb(0xFF, HontunTheme.accentLo()));
         }
+        b.flush();
     }
 
     public static void fillClipped(Fill g, double x, double y, double w, double h,

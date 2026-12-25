@@ -4,7 +4,7 @@ import meteordevelopment.meteorclient.gui.widgets.containers.WHorizontalList;
 import meteordevelopment.meteorclient.gui.widgets.containers.WTable;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,7 +38,7 @@ public class WTreeTable<T> extends WTable {
         removalTasks.clear();
         totalVisible = 0;
 
-        Map<T, Node<T>> nodes = new HashMap<>();
+        Map<T, Node<T>> nodes = new IdentityHashMap<>();
         for (T item : items) nodes.put(item, new Node<>(item));
 
         List<Node<T>> roots = new ArrayList<>();

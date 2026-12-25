@@ -11,7 +11,6 @@ import cz.honzasik.hontun.gui.screen.server.BotSettingsScreen;
 import meteordevelopment.meteorclient.commands.Command;
 import meteordevelopment.meteorclient.utils.Utils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.commands.SharedSuggestionProvider;
 
@@ -25,7 +24,7 @@ public class BotSettingsCommand extends Command {
     }
 
     @Override
-    public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+    public void build(LiteralArgumentBuilder builder) {
         builder.executes(ctx -> {
             Utils.screenToOpen = new BotSettingsScreen(null, BotSettingsScreen.Section.BOTS);
             return SINGLE_SUCCESS;
@@ -89,11 +88,11 @@ public class BotSettingsCommand extends Command {
             .then(id(true).executes(ctx -> { leave(IntegerArgumentType.getInteger(ctx, "id")); return SINGLE_SUCCESS; })));
     }
 
-    private static RequiredArgumentBuilder<ClientSuggestionProvider, Integer> space() {
+    private static RequiredArgumentBuilder space() {
         return argument("space", IntegerArgumentType.integer(1, 16));
     }
 
-    private static RequiredArgumentBuilder<ClientSuggestionProvider, String> player(boolean shield) {
+    private static RequiredArgumentBuilder player(boolean shield) {
         return argument("player", StringArgumentType.word())
             .suggests((ctx, sb) -> {
                 List<String> names = new ArrayList<>();
@@ -104,7 +103,7 @@ public class BotSettingsCommand extends Command {
             });
     }
 
-    private static RequiredArgumentBuilder<ClientSuggestionProvider, Integer> id(boolean queued) {
+    private static RequiredArgumentBuilder id(boolean queued) {
         return argument("id", IntegerArgumentType.integer(1, Squad.CAP))
             .suggests((ctx, sb) -> {
                 List<String> ids = new ArrayList<>();
@@ -114,11 +113,11 @@ public class BotSettingsCommand extends Command {
             });
     }
 
-    private static RequiredArgumentBuilder<ClientSuggestionProvider, String> message() {
+    private static RequiredArgumentBuilder message() {
         return argument("message", StringArgumentType.greedyString());
     }
 
-    private static String name(CommandContext<ClientSuggestionProvider> ctx) {
+    private static String name(CommandContext ctx) {
         return StringArgumentType.getString(ctx, "player");
     }
 

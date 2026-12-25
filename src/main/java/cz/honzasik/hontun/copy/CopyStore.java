@@ -3,6 +3,7 @@ package cz.honzasik.hontun.copy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import cz.honzasik.hontun.Hontun;
+import cz.honzasik.hontun.copy.capture.BossbarCapture;
 import cz.honzasik.hontun.copy.capture.Hologram;
 import cz.honzasik.hontun.copy.capture.MenuSnapshot;
 import cz.honzasik.hontun.copy.capture.Motion;
@@ -26,15 +27,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 public final class CopyStore {
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeSpecialFloatingPointValues().create();
 
     public static final class State {
         public TabCapture.Snapshot tab;
         public SidebarCapture.Snapshot sidebar;
         public Motion.Tab tabMotion;
         public Motion.Sidebar sidebarMotion;
+        public BossbarCapture.Snapshot bossbars;
         public Map<String, List<Hologram>> holograms = new LinkedHashMap<>();
         public List<MenuSnapshot> menus = new ArrayList<>();
         public Map<String, List<Npc>> npcs = new LinkedHashMap<>();
@@ -113,8 +116,8 @@ public final class CopyStore {
         Path file = root().resolve(".state").resolve(key + ".json");
         try {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(state), StandardCharsets.UTF_8);
-        } catch (IOException e) {
+            Files.write(file, GSON.toJson(state).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException e) {
             Hontun.LOG.warn("[Hontun] Could not save the copy state {}: {}", file, e.toString());
         }
     }
@@ -126,19 +129,23 @@ public final class CopyStore {
             Path target = dir.resolve(e.getKey()).normalize();
             if (!target.startsWith(dir)) continue;
             Files.createDirectories(target.getParent());
-            Files.writeString(target, e.getValue(), StandardCharsets.UTF_8);
+            Files.write(target, e.getValue().getBytes(StandardCharsets.UTF_8));
             out.add(target);
         }
         return out;
     }
 
     public static void prune(String key, String sub, Set<String> keep) {
+        prune(key, sub, keep, name -> true);
+    }
+
+    public static void prune(String key, String sub, Set<String> keep, Predicate<String> owned) {
         Path dir = serverDir(key).resolve(sub);
         if (!Files.isDirectory(dir)) return;
         try (var files = Files.list(dir)) {
             for (Path f : files.toList()) {
-                String rel = sub + "/" + f.getFileName();
-                if (rel.endsWith(".yml") && !keep.contains(rel)) Files.deleteIfExists(f);
+                String name = f.getFileName().toString();
+                if (name.endsWith(".yml") && !keep.contains(sub + "/" + name) && owned.test(name)) Files.deleteIfExists(f);
             }
         } catch (IOException e) {
             Hontun.LOG.warn("[Hontun] Could not clean {}: {}", dir, e.toString());

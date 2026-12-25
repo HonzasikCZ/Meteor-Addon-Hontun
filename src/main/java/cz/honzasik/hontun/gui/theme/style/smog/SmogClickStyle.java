@@ -1132,6 +1132,23 @@ public class SmogClickStyle extends ClickStyle {
     }
 
     @Override
+    public void scrollbarThumb(WHontunView v, double[] out) {
+        HontunGuiTheme t = v.theme();
+        double y0 = rd(v.y + u(t, 6));
+        double y1 = rd(v.y + v.height - u(t, 6));
+        if (y1 - y0 <= 0) {
+            super.scrollbarThumb(v, out);
+            return;
+        }
+        double bar = v.barHeight();
+        double h = Math.min(y1 - y0, Math.max(u(t, 24), bar - u(t, 4)));
+        out[0] = v.x + v.width - u(t, 10);
+        out[1] = Math.max(y0, Math.min(v.barY() + (bar - h) / 2, y1 - h));
+        out[2] = u(t, 10);
+        out[3] = h;
+    }
+
+    @Override
     public void paintScrollbar(WHontunView v, GuiRenderer renderer, double mouseX, double mouseY) {
         if (!v.scrollable() || !v.hasScrollBar) return;
 

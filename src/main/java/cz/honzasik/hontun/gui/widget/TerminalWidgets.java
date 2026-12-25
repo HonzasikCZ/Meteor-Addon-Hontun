@@ -217,6 +217,7 @@ public final class TerminalWidgets {
         Integer rgb = labelColor(w);
         TextColor cur = msg.getStyle().getColor();
         boolean recolor = rgb != null && (cur == null || (cur.getValue() & 0xFFFFFF) == INACTIVE_GREY);
+        if (!recolor && HontunFont.MONO.equals(msg.getStyle().getFont())) return msg;
         MutableComponent out = msg.copy();
         if (recolor) {
             TextColor tc = TextColor.fromRgb(rgb);

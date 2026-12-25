@@ -10,4 +10,10 @@ accessible method net/minecraft/client/gui/components/AbstractScrollArea scrolla
 
 accessible field net/minecraft/client/gui/GuiGraphicsExtractor guiRenderState Lnet/minecraft/client/renderer/state/gui/GuiRenderState;
 accessible field net/minecraft/client/gui/GuiGraphicsExtractor scissorStack Lnet/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack;
+accessible field net/minecraft/client/gui/GuiGraphicsExtractor hoveredTextStyle Lnet/minecraft/network/chat/Style;
+accessible field net/minecraft/client/gui/GuiGraphicsExtractor clickableTextStyle Lnet/minecraft/network/chat/Style;
 accessible class net/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack
+
+accessible field net/minecraft/client/gui/components/BossHealthOverlay events Ljava/util/Map;
+accessible field net/minecraft/client/gui/components/LerpingBossEvent targetPercent F
+accessible field net/minecraft/client/gui/components/toasts/ToastManager occupiedSlots Ljava/util/BitSet;

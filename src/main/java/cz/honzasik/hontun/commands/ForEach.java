@@ -13,12 +13,13 @@ import meteordevelopment.meteorclient.commands.Commands;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.client.multiplayer.PlayerInfo;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.List;
 import java.util.function.BiConsumer;
 
 import static cz.honzasik.hontun.commands.argument.TimeRangeArgumentType.timeRange;
@@ -34,7 +35,7 @@ public class ForEach extends Command {
     }
 
     @Override
-    public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+    public void build(LiteralArgumentBuilder builder) {
         builder.then(literal("players")
             .then(argument("command", greedyString())
                 .executes(ctx -> {
@@ -79,15 +80,23 @@ public class ForEach extends Command {
             return;
         }
 
+        if (COMMANDS.isEmpty()) return;
+
         long currentTime = MCUtil.MC.clientTickCount;
+        List<CommandContext> due = new ArrayList<>();
 
         for (Iterator<CommandContext> iterator = COMMANDS.iterator(); iterator.hasNext();) {
             CommandContext ctx = iterator.next();
 
             if (ctx.executeTime <= currentTime) {
                 iterator.remove();
-                ctx.execute(this);
+                due.add(ctx);
             }
+        }
+
+        for (CommandContext ctx : due) {
+            if (!Utils.canUpdate()) return;
+            ctx.execute(this);
         }
     }
 
@@ -128,10 +137,10 @@ public class ForEach extends Command {
             try {
                 Commands.dispatch(message.substring(1));
             } catch (CommandSyntaxException e) {
-                m.error(e.getMessage());
+                m.error("%s", e.getMessage());
             }
         }),
-        SERVER((m, command) -> MCUtil.sendCommand(command));
+        SERVER((m, command) -> MCUtil.sendCommand(command.startsWith("/") ? command.substring(1) : command));
 
         private final BiConsumer<ForEach, String> dispatcher;
 

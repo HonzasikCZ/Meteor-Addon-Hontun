@@ -1,6 +1,8 @@
 package cz.honzasik.hontun.mixin.client.multiplayer;
 
 import cz.honzasik.hontun.gui.screen.HontunVersionScreen;
+import cz.honzasik.hontun.gui.screen.server.FloatingWidget;
+import cz.honzasik.hontun.gui.screen.server.PastedServer;
 import cz.honzasik.hontun.gui.widget.HontunServerForm;
 import cz.honzasik.hontun.utils.HontunTheme;
 import cz.honzasik.hontun.utils.VfpBridge;
@@ -29,7 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Mixin(ManageServerScreen.class)
-public abstract class ServerVersionButtonMixin {
+public abstract class ServerVersionButtonMixin implements PastedServer.Host {
     @Shadow @Final private ServerData serverData;
     @Shadow private EditBox nameEdit;
     @Shadow private EditBox ipEdit;
@@ -37,6 +39,33 @@ public abstract class ServerVersionButtonMixin {
 
     @Unique private String hontun$savedName;
     @Unique private String hontun$savedIp;
+    @Unique private PastedServer hontun$pasted;
+    @Unique private Button hontun$version;
+    @Unique private int hontun$space;
+
+    @Override
+    public void hontun$pasted(PastedServer pasted) {
+        hontun$pasted = pasted;
+    }
+
+    @Override
+    public PastedServer hontun$pasted() {
+        return hontun$pasted;
+    }
+
+    @Inject(method = "setInitialFocus", at = @At("HEAD"), cancellable = true)
+    private void hontun$focusPasted(CallbackInfo ci) {
+        if (hontun$pasted == null || ipEdit == null) return;
+        ((Screen) (Object) this).setFocused(ipEdit);
+        ci.cancel();
+    }
+
+    @Inject(method = "updateAddButtonStatus", at = @At("TAIL"))
+    private void hontun$checkListed(CallbackInfo ci) {
+        if (hontun$pasted == null || ipEdit == null) return;
+        hontun$pasted.address(ipEdit.getValue());
+        if (hontun$space != 0 && hontun$pasted.space() != hontun$space) hontun$layout((Screen) (Object) this, hontun$version);
+    }
 
     @Inject(method = "init", at = @At("TAIL"))
     private void hontun$replaceVersionButton(CallbackInfo ci) {
@@ -45,12 +74,22 @@ public abstract class ServerVersionButtonMixin {
         if (hontun$savedName != null && nameEdit != null) { nameEdit.setValue(hontun$savedName); hontun$savedName = null; }
         if (hontun$savedIp != null && ipEdit != null) { ipEdit.setValue(hontun$savedIp); hontun$savedIp = null; }
 
-        if (!HontunTheme.restyleEnabled()) return;
+        hontun$version = null;
+        hontun$space = 0;
+        if (hontun$pasted != null) {
+            ((ScreenInvoker) self).hontun$addRenderableWidget(hontun$pasted);
+            FloatingWidget.toFront(self, hontun$pasted);
+        }
+        if (!HontunTheme.restyleEnabled()) {
+            if (hontun$pasted != null) hontun$layout(self, null);
+            return;
+        }
         Button version = null;
         if (VfpBridge.available() && serverData != null && VfpBridge.perServerAvailable(serverData)) {
             version = hontun$versionButton(self);
             ((ScreenInvoker) self).hontun$addRenderableWidget(version);
         }
+        hontun$version = version;
         hontun$layout(self, version);
     }
 
@@ -68,7 +107,13 @@ public abstract class ServerVersionButtonMixin {
         }
         if (addButton != null) actions.add(addButton);
         if (cancel != null) actions.add(cancel);
-        HontunServerForm.layout(self.width, self.height, List.of(nameEdit, ipEdit), options, actions);
+        if (hontun$pasted == null) {
+            HontunServerForm.layout(self.width, self.height, List.of(nameEdit, ipEdit), options, actions);
+            return;
+        }
+        hontun$pasted.address(ipEdit.getValue());
+        hontun$space = hontun$pasted.space();
+        HontunServerForm.pasted(self.width, self.height, List.of(nameEdit, ipEdit), hontun$pasted, options, actions);
     }
 
     @Unique

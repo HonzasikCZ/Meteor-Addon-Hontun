@@ -1,16 +1,22 @@
 package cz.honzasik.hontun.commands;
 
 import cz.honzasik.hontun.Hontun;
+import cz.honzasik.hontun.utils.ClueCollector;
 import cz.honzasik.hontun.utils.CookieObserver;
 import cz.honzasik.hontun.utils.FreshFreeze;
 import cz.honzasik.hontun.utils.HontunChat;
 import cz.honzasik.hontun.utils.MCUtil;
 import cz.honzasik.hontun.utils.MobCadence;
+import cz.honzasik.hontun.utils.NetworkServers;
+import cz.honzasik.hontun.utils.ProxySigns;
+import cz.honzasik.hontun.utils.SenderReplies;
 import cz.honzasik.hontun.utils.ServerSoftware;
 import cz.honzasik.hontun.utils.ServerSoftware.Evidence;
 import cz.honzasik.hontun.utils.ServerSoftware.Family;
 import cz.honzasik.hontun.utils.ServerSoftware.Note;
 import cz.honzasik.hontun.utils.ServerSoftware.Origin;
+import cz.honzasik.hontun.copy.SoundLog;
+import cz.honzasik.hontun.utils.Session;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.ServerConnectBeginEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -41,6 +47,8 @@ public class SoftwareProbe {
     private void onPacketReceive(PacketEvent.Receive event) {
         if (event.connection != null && event.connection.getPacketListener() instanceof ClientStatusPacketListener) return;
         try {
+            Session.observe(event.packet);
+            SoundLog.observe(event.packet, event.connection);
             ServerSoftware.observe(event.packet);
             CookieObserver.observe(event.packet, event.connection);
         } catch (Throwable t) {
@@ -59,13 +67,17 @@ public class SoftwareProbe {
         FreshFreeze.tick();
         ServerSoftware.tick();
         CookieObserver.tick();
+        ProxySigns.tick();
+        ClueCollector.tick();
+        NetworkServers.tick();
+        SenderReplies.tick();
     }
 
     public static String summary(ServerSoftware.Result r) {
         StringBuilder sb = new StringBuilder(r.software());
         sb.append(" (").append(r.confidence()).append(" confidence)");
         if (r.nameOrigin() != null) sb.append(r.nameOrigin() == Origin.CONFIG ? " (config)" : " (built-in)");
-        if (r.proxy() != null) sb.append(" behind ").append(r.proxy());
+        if (r.proxy() != null) sb.append(" behind ").append(r.proxyInfo().label());
         return sb.toString();
     }
 
@@ -82,6 +94,7 @@ public class SoftwareProbe {
         msg.append(HontunChat.light("\nProxy: "));
         if (r.proxy() != null) {
             int n = r.proxy().split(" \\+ ").length;
+            if (!r.proxyInfo().sure()) msg.append(HontunChat.light("probably "));
             msg.append(HontunChat.value(r.proxy())).append(HontunChat.dim(" (at least " + n + ")"))
                     .append(HontunChat.dim("\n  a transparent proxy or packet logger forwards unchanged and leaves no trace, so the real chain may be longer"));
         } else {

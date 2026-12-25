@@ -45,4 +45,44 @@ public final class ChannelPayloads {
         SKIPPED.set(0);
         LAST.clear();
     }
+
+    private static final int MIN_RUN = 4;
+
+    public static String strings(byte[] data) {
+        if (data == null || data.length == 0) return null;
+        StringBuilder out = new StringBuilder();
+        StringBuilder run = new StringBuilder();
+        for (byte value : data) {
+            int b = value & 0xFF;
+            if (b >= 0x20 && b < 0x7F) {
+                run.append((char) b);
+            } else {
+                if (run.length() >= MIN_RUN) {
+                    if (out.length() > 0) out.append('\n');
+                    out.append(run);
+                }
+                run.setLength(0);
+            }
+        }
+        if (run.length() >= MIN_RUN) {
+            if (out.length() > 0) out.append('\n');
+            out.append(run);
+        }
+        return out.length() == 0 ? null : out.toString();
+    }
+
+    public static String decode(byte[] data) {
+        String s = strings(data);
+        if (s != null) return s;
+        if (data != null && data.length == 16) return "UUID " + uuid(data);
+        return null;
+    }
+
+    private static String uuid(byte[] d) {
+        long hi = 0;
+        long lo = 0;
+        for (int i = 0; i < 8; i++) hi = (hi << 8) | (d[i] & 0xFFL);
+        for (int i = 8; i < 16; i++) lo = (lo << 8) | (d[i] & 0xFFL);
+        return new java.util.UUID(hi, lo).toString();
+    }
 }

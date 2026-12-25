@@ -3,6 +3,7 @@ package com.mrmelon54.DraggableLists.render;
 import com.mrmelon54.DraggableLists.theme.HontunBridge;
 import com.mrmelon54.DraggableLists.theme.Palette;
 import cz.honzasik.hontun.gui.render.RoundedGui;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
@@ -75,13 +76,15 @@ public final class DragSkin {
         }
 
         int dotColor = Palette.argb(hot ? alpha : scale(0xC0, fade), hot ? p.accentHi() : p.textDim());
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         for (int col = 0; col < DOT_COLUMNS; col++) {
             for (int row = 0; row < DOT_ROWS; row++) {
                 int dx = gx + col * (DOT + DOT_GAP);
                 int dy = gy + row * (DOT + DOT_GAP);
-                g.fill(dx, dy, dx + DOT, dy + DOT, dotColor);
+                b.fill(dx, dy, dx + DOT, dy + DOT, dotColor);
             }
         }
+        b.flush();
     }
 
     public static void gap(GuiGraphicsExtractor g, int x, int y, int width, int height, Palette p) {

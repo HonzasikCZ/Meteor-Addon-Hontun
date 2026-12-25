@@ -5,8 +5,12 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
+import com.mojang.math.Transformation;
 import cz.honzasik.hontun.copy.StyledText;
+import cz.honzasik.hontun.mixin.client.copy.BlockDisplayInvoker;
+import cz.honzasik.hontun.mixin.client.copy.DisplayInvoker;
 import cz.honzasik.hontun.mixin.client.copy.EntityFlagsInvoker;
+import cz.honzasik.hontun.mixin.client.copy.ItemDisplayInvoker;
 import cz.honzasik.hontun.mixin.client.copy.TextDisplayInvoker;
 import cz.honzasik.hontun.utils.Oversize;
 import net.minecraft.client.Minecraft;
@@ -26,16 +30,20 @@ import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Avatar;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.npc.villager.VillagerData;
 import net.minecraft.world.entity.npc.villager.VillagerDataHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -55,6 +63,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 public final class NpcScanner {
     public static final double RANGE = 64.0;
@@ -64,11 +73,15 @@ public final class NpcScanner {
     private static final float EXACT_TOLERANCE = 1.5f;
     private static final double COLUMN = 0.05;
     private static final double LINES_ABOVE = 8.0;
+    private static final double ROW = 0.25;
+    private static final double NAME_TAG = 0.275;
     private static final int NAME_CAP = 256;
     private static final int LINE_CAP = 256;
     private static final int MAX_LINES = 16;
+    private static final int MAX_CARRIED = 64;
     private static final int SKIN_CAP = 32768;
     private static final int ITEM_CAP = 65536;
+    private static final Pattern PHOENIX_PROFILE = Pattern.compile("pnpc[0-9a-f]{7}");
     private static final List<DataComponentType<?>> VARIANTS = List.of(
         DataComponents.WOLF_VARIANT, DataComponents.WOLF_COLLAR, DataComponents.FOX_VARIANT, DataComponents.SALMON_SIZE,
         DataComponents.PARROT_VARIANT, DataComponents.TROPICAL_FISH_PATTERN, DataComponents.TROPICAL_FISH_BASE_COLOR,
@@ -78,9 +91,11 @@ public final class NpcScanner {
         DataComponents.LLAMA_VARIANT, DataComponents.AXOLOTL_VARIANT, DataComponents.CAT_VARIANT, DataComponents.CAT_COLLAR,
         DataComponents.SHEEP_COLOR, DataComponents.SHULKER_COLOR);
 
-    private record Label(StyledText text, Npc.Nameplate plate, Entity rider) {}
+    private record Label(StyledText text, Npc.Nameplate shown, Npc.Plate plate) {}
 
-    private record Stack(double y, List<StyledText> rows) {}
+    private record Stack(double y, List<StyledText> rows, Entity source) {}
+
+    private record Lines(List<StyledText> texts, List<Npc.Plate> plates) {}
 
     private NpcScanner() {}
 
@@ -145,11 +160,17 @@ public final class NpcScanner {
 
         Npc.Seat seat = null;
         Entity vehicle = e.getVehicle();
-        if (seat(vehicle)) {
+        boolean chair = chair(vehicle);
+        if (vehicle != null) {
             Vec3 v = PositionMoveRotation.of(vehicle).position();
-            seat = new Npc.Seat(v.x, v.y, v.z);
-        } else if (vehicle != null) {
-            notes.add("the NPC rides a " + words(BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).getPath()) + ", the ride was left out");
+            seat = new Npc.Seat(v.x, v.y, v.z, e.getY() + e.getVehicleAttachmentPoint(vehicle).y);
+            if (!chair && !seat(vehicle)) {
+                String ride = words(BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()).getPath());
+                String article = ride.matches("[aeiou].*") ? "an " : "a ";
+                notes.add(vehicle instanceof LivingEntity
+                    ? "the NPC rides " + article + ride + ", which is its own entity, copy the " + ride + " on its own too"
+                    : "the NPC rides " + article + ride + ", the " + ride + " was left out");
+            }
         }
 
         NpcWatch.Track track = NpcWatch.get(e);
@@ -172,13 +193,18 @@ public final class NpcScanner {
         EntityFlagsInvoker flags = (EntityFlagsInvoker) e;
         boolean glowing = flags.hontun$sharedFlag(6);
         boolean invisible = flags.hontun$sharedFlag(5);
-        Label label = label(mc, e, team, glowing, notes);
-        List<StyledText> lines = lines(mc, e, label.rider(), notes);
+        Entity rider = nameRider(e);
+        Label label = label(mc, e, rider, team, glowing, invisible, notes);
+        List<Entity> owned = owned(mc, e, rider, notes);
+        if (chair) owned.add(vehicle);
+        List<String> lineNotes = new ArrayList<>();
+        Lines lines = lines(owned, lineNotes);
+        List<Npc.Carried> carried = carried(e, owned);
 
         Npc.Skin skin = null;
         Npc.Layers layers = null;
         if (e instanceof Avatar avatar) {
-            if (!(e instanceof Player)) notes.add("the mannequin was copied as a player NPC");
+            if (!(e instanceof Player)) notes.add(Npc.AS_PLAYER);
             skin = skin(avatar, notes);
             layers = new Npc.Layers(avatar.isModelPartShown(PlayerModelPart.CAPE), avatar.isModelPartShown(PlayerModelPart.JACKET),
                 avatar.isModelPartShown(PlayerModelPart.LEFT_SLEEVE), avatar.isModelPartShown(PlayerModelPart.RIGHT_SLEEVE),
@@ -207,13 +233,25 @@ public final class NpcScanner {
         boolean tab = e instanceof Player && listed(mc, e.getUUID());
 
         return new Npc(e.getUUID().toString(), type, dimension, pos.x, pos.y, pos.z, seat, yaw, pitch, look,
-            label.text(), label.plate(), lines, skin, layers, equipment, e.getPose().name(), glowing, glowColor, invisible,
+            label.text(), label.shown(), label.plate(), lines.texts(), lines.plates(), carried, skin, layers, equipment, e.getPose().name(), glowing, glowColor, invisible,
             e.getScale(), e.isBaby(), e instanceof AgeableMob, profession, villagerType, villagerLevel, tab, collidable,
-            List.copyOf(notes));
+            e.getBbHeight(), List.copyOf(notes), List.copyOf(lineNotes));
     }
 
     private static boolean seat(Entity vehicle) {
+        if (vehicle instanceof Display.BlockDisplay block) {
+            BlockState state = ((BlockDisplayInvoker) block).hontun$block();
+            return state == null || state.isAir();
+        }
+        if (vehicle instanceof Display.ItemDisplay item) {
+            ItemStack stack = ((ItemDisplayInvoker) item).hontun$item();
+            return stack == null || stack.isEmpty();
+        }
         return vehicle instanceof Display.TextDisplay || vehicle instanceof ArmorStand stand && (stand.isInvisible() || stand.isMarker());
+    }
+
+    private static boolean chair(Entity vehicle) {
+        return (vehicle instanceof Display.BlockDisplay || vehicle instanceof Display.ItemDisplay) && !seat(vehicle);
     }
 
     private static Npc.Look look(Minecraft mc, LivingEntity e, Vec3 pos, Npc.Seat seat, NpcWatch.Track track, float yaw, float pitch) {
@@ -239,25 +277,25 @@ public final class NpcScanner {
         return pitch >= Math.min(a, b) - LOOK_TOLERANCE && pitch <= Math.max(a, b) + LOOK_TOLERANCE;
     }
 
-    private static Label label(Minecraft mc, LivingEntity e, PlayerTeam team, boolean glowing, List<String> notes) {
-        Entity rider = nameRider(e);
+    private static Label label(Minecraft mc, LivingEntity e, Entity rider, PlayerTeam team, boolean glowing, boolean invisible, List<String> notes) {
         if (rider != null) {
-            StyledText text = trim(riderText(rider));
-            if (!text.isBlank()) return new Label(cap(text, NAME_CAP, "NPC name", notes), Npc.Nameplate.SHOWN, rider);
+            StyledText full = riderText(rider);
+            StyledText text = trim(full);
+            if (!text.isBlank()) return new Label(cap(text, NAME_CAP, "NPC name", notes), Npc.Nameplate.SHOWN, plate(rider, blankBelow(full)));
         }
         boolean hidden = team != null && !nameShown(team, mc.player);
         Component base;
-        Npc.Nameplate plate;
+        Npc.Nameplate shown;
         if (e instanceof Player p) {
             String profile = p.getGameProfile().name();
-            String shown = profile == null ? "" : StyledText.of(Component.literal(profile)).plain().strip();
-            base = shown.isEmpty() || shown.toUpperCase(Locale.ROOT).startsWith("CIT-") ? null : Component.literal(profile);
-            plate = hidden ? Npc.Nameplate.HIDDEN : Npc.Nameplate.SHOWN;
+            String plain = profile == null ? "" : StyledText.of(Component.literal(profile)).plain().strip();
+            base = plain.isEmpty() || generated(plain) ? null : Component.literal(profile);
+            shown = hidden ? Npc.Nameplate.HIDDEN : Npc.Nameplate.SHOWN;
         } else {
             Component custom = e.getCustomName();
             if (custom == null || custom.getString().isEmpty()) return new Label(StyledText.EMPTY, Npc.Nameplate.HIDDEN, null);
             base = custom;
-            plate = hidden ? Npc.Nameplate.HIDDEN : e.isCustomNameVisible() ? Npc.Nameplate.SHOWN : Npc.Nameplate.HOVER;
+            shown = hidden ? Npc.Nameplate.HIDDEN : e.isCustomNameVisible() ? Npc.Nameplate.SHOWN : Npc.Nameplate.HOVER;
         }
         MutableComponent full = Component.empty();
         if (team != null && !hidden) full.append(team.getPlayerPrefix());
@@ -267,7 +305,12 @@ public final class NpcScanner {
         if (tint != null && tint != TeamColor.WHITE) full.withStyle(s -> s.withColor(tint.textColor()));
         StyledText text = StyledText.of(full);
         if (text.isBlank()) return new Label(StyledText.EMPTY, Npc.Nameplate.HIDDEN, null);
-        return new Label(cap(text, NAME_CAP, "NPC name", notes), plate, null);
+        boolean drawn = e instanceof ArmorStand ? e.isCustomNameVisible() : !invisible && (team != null || !e.isVehicle());
+        return new Label(cap(text, NAME_CAP, "NPC name", notes), drawn ? shown : Npc.Nameplate.HIDDEN, drawn ? plate(e, 0) : null);
+    }
+
+    private static boolean generated(String profile) {
+        return profile.toUpperCase(Locale.ROOT).startsWith("CIT-") || PHOENIX_PROFILE.matcher(profile).matches();
     }
 
     private static boolean nameShown(PlayerTeam team, Player me) {
@@ -302,39 +345,123 @@ public final class NpcScanner {
         return out;
     }
 
+    private static int blankBelow(StyledText text) {
+        List<StyledText> rows = text.lines();
+        int blank = 0;
+        while (blank < rows.size() && rows.get(rows.size() - 1 - blank).isBlank()) blank++;
+        return blank;
+    }
+
+    private static Npc.Plate plate(Entity e, int row) {
+        if (e instanceof Display.TextDisplay td) {
+            Transformation t = DisplayInvoker.hontun$transformation(td.getEntityData());
+            TextDisplayInvoker ti = (TextDisplayInvoker) td;
+            byte flags = ti.hontun$flags();
+            double scale = Math.abs(t.scale().y());
+            return new Npc.Plate(td.getY() + t.translation().y() + row * ROW * scale, scale,
+                ((DisplayInvoker) td).hontun$billboard().name().toLowerCase(Locale.ROOT), Mth.wrapDegrees(td.getYRot()), td.getXRot(),
+                ti.hontun$lineWidth(), (flags & Display.TextDisplay.FLAG_SHADOW) != 0, ti.hontun$background(),
+                (flags & Display.TextDisplay.FLAG_USE_DEFAULT_BACKGROUND) != 0, (flags & Display.TextDisplay.FLAG_SEE_THROUGH) != 0, row > 0);
+        }
+        Vec3 tag = e.getAttachments().getNullable(EntityAttachment.NAME_TAG, 0, e.getYRot());
+        double height = tag == null ? e.getBbHeight() : tag.y;
+        return new Npc.Plate(e.getY() + height + NAME_TAG + row * ROW, 1.0, "center", 0f, 0f, Integer.MAX_VALUE, false, 0, true, false, false);
+    }
+
     private static StyledText riderText(Entity rider) {
         if (rider instanceof Display.TextDisplay td) return StyledText.of(((TextDisplayInvoker) td).hontun$text());
         return StyledText.of(rider.getCustomName());
     }
 
-    private static List<StyledText> lines(Minecraft mc, LivingEntity e, Entity rider, List<String> notes) {
+    private static List<Entity> owned(Minecraft mc, LivingEntity e, Entity name, List<String> notes) {
+        List<Entity> out = new ArrayList<>();
+        riders(e, e, name, out, notes);
         double x = e.getX();
         double y = e.getY();
         double z = e.getZ();
         double top = y + e.getBbHeight() + LINES_ABOVE;
-        List<Stack> stacks = new ArrayList<>();
         for (Entity o : mc.level.entitiesForRendering()) {
-            if (o == e || o == rider || o.isRemoved() || o.getVehicle() != null || o.isVehicle()) continue;
-            if (Math.abs(o.getX() - x) > COLUMN || Math.abs(o.getZ() - z) > COLUMN || o.getY() <= y || o.getY() > top) continue;
+            if (o == e || o.isRemoved() || o.getVehicle() != null || o.hasIndirectPassenger(e) || !shown(o)) continue;
+            if (!inColumn(o, x, z) || o.getY() <= y || o.getY() > top) continue;
+            out.add(o);
+            riders(o, e, name, out, notes);
+        }
+        if (out.size() <= MAX_CARRIED) return out;
+        notes.add("the NPC carries " + out.size() + " entities, only the lowest " + MAX_CARRIED + " were copied");
+        out.sort(Comparator.comparingDouble(Entity::getY));
+        return new ArrayList<>(out.subList(0, MAX_CARRIED));
+    }
+
+    private static boolean inColumn(Entity o, double x, double z) {
+        if (Math.abs(o.getX() - x) <= COLUMN && Math.abs(o.getZ() - z) <= COLUMN) return true;
+        if (!(o instanceof Display.BlockDisplay bd)) return false;
+        AABB box = HologramScanner.bounds(bd);
+        return x >= box.minX - COLUMN && x <= box.maxX + COLUMN && z >= box.minZ - COLUMN && z <= box.maxZ + COLUMN;
+    }
+
+    private static void riders(Entity vehicle, LivingEntity npc, Entity name, List<Entity> out, List<String> notes) {
+        for (Entity p : vehicle.getPassengers()) {
+            if (p.isRemoved() || p instanceof Interaction) continue;
+            if (p == name) {
+                riders(p, npc, name, out, notes);
+                continue;
+            }
+            if (!shown(p)) {
+                notes.add("the " + words(BuiltInRegistries.ENTITY_TYPE.getKey(p.getType()).getPath()) + " riding "
+                    + (vehicle == npc ? "the NPC" : "a hologram above the NPC") + " was not copied");
+                continue;
+            }
+            out.add(p);
+            riders(p, npc, name, out, notes);
+        }
+    }
+
+    private static boolean shown(Entity e) {
+        return e instanceof Display || e instanceof ItemEntity || e instanceof ArmorStand stand && stand.isInvisible();
+    }
+
+    private static List<Npc.Carried> carried(LivingEntity e, List<Entity> owned) {
+        List<Npc.Carried> out = new ArrayList<>();
+        for (HologramScanner.Found f : HologramScanner.carried(owned)) {
+            if (blank(f.hologram())) continue;
+            out.add(new Npc.Carried(f.hologram(), f.source() != null && f.source().getVehicle() == e));
+        }
+        return List.copyOf(out);
+    }
+
+    private static boolean blank(Hologram h) {
+        if (h.kind() == Hologram.Kind.ITEM_DISPLAY || h.kind() == Hologram.Kind.BLOCK_DISPLAY) return false;
+        for (Hologram.Line l : h.lines()) {
+            if (l.type() != Hologram.Type.TEXT || l.text() != null && !l.text().isBlank()) return false;
+        }
+        return true;
+    }
+
+    private static Lines lines(List<Entity> owned, List<String> notes) {
+        List<Stack> stacks = new ArrayList<>();
+        for (Entity o : owned) {
             if (o instanceof Display.TextDisplay td) {
                 List<StyledText> rows = new ArrayList<>(StyledText.of(((TextDisplayInvoker) td).hontun$text()).lines());
                 Collections.reverse(rows);
-                stacks.add(new Stack(o.getY(), rows));
-            } else if (o instanceof ArmorStand stand && stand.isInvisible() && stand.isCustomNameVisible() && stand.getCustomName() != null) {
-                stacks.add(new Stack(o.getY(), List.of(StyledText.of(stand.getCustomName()))));
+                stacks.add(new Stack(o.getY(), rows, o));
+            } else if (o instanceof ArmorStand stand && stand.isCustomNameVisible() && stand.getCustomName() != null) {
+                stacks.add(new Stack(o.getY(), List.of(StyledText.of(stand.getCustomName())), o));
             }
         }
         stacks.sort(Comparator.comparingDouble(Stack::y));
-        List<StyledText> out = new ArrayList<>();
+        List<StyledText> texts = new ArrayList<>();
+        List<Npc.Plate> plates = new ArrayList<>();
         int total = 0;
         for (Stack s : stacks) {
-            for (StyledText row : s.rows()) {
+            for (int i = 0; i < s.rows().size(); i++) {
                 total++;
-                if (out.size() < MAX_LINES) out.add(cap(row, LINE_CAP, "NPC hologram line", notes));
+                if (texts.size() >= MAX_LINES) continue;
+                texts.add(cap(s.rows().get(i), LINE_CAP, "NPC hologram line", notes));
+                plates.add(plate(s.source(), i));
             }
         }
         if (total > MAX_LINES) notes.add("the NPC has " + total + " hologram lines, only the lowest " + MAX_LINES + " were copied");
-        return List.copyOf(out);
+        return new Lines(List.copyOf(texts), List.copyOf(plates));
     }
 
     private static StyledText cap(StyledText text, int max, String what, List<String> notes) {

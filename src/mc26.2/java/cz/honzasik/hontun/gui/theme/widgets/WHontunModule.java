@@ -31,6 +31,7 @@ public class WHontunModule extends WPressable implements HontunWidget, HoverTarg
     private boolean nextActive;
     private int runIndex;
     private int runLength;
+    private int cellIndex;
 
     private StyleAnimation highlightAnimation;
     private StyleAnimation hoverAnimation;
@@ -105,14 +106,13 @@ public class WHontunModule extends WPressable implements HontunWidget, HoverTarg
         if (!(parent instanceof WContainer container)) return;
 
         List<Cell<?>> cells = container.cells;
-        int index = -1;
-        for (int i = 0; i < cells.size(); i++) {
-            if (cells.get(i).widget() == this) {
-                index = i;
-                break;
-            }
+        int index = cellIndex;
+        if (index >= cells.size() || cells.get(index).widget() != this) {
+            index = 0;
+            while (index < cells.size() && cells.get(index).widget() != this) index++;
+            if (index == cells.size()) return;
+            cellIndex = index;
         }
-        if (index < 0) return;
 
         prevActive = activeAt(cells, index - 1);
         nextActive = activeAt(cells, index + 1);

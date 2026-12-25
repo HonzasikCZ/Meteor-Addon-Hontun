@@ -1,10 +1,12 @@
 package cz.honzasik.hontun.mixin.network.resourcepack;
 
+import cz.honzasik.hontun.utils.PackLoads;
 import cz.honzasik.hontun.utils.ResourcePackInfo;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPopPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
@@ -18,6 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ClientCommonPacketListenerImpl.class)
 public abstract class ResourcePackPushMixin {
     @Shadow @Final protected Connection connection;
+    @Shadow @Final protected ServerData serverData;
 
     @Inject(method = "<init>", at = @At("TAIL"))
     private void hontun$packsConfiguring(CallbackInfo ci) {
@@ -37,6 +40,10 @@ public abstract class ResourcePackPushMixin {
             } catch (Throwable ignored) {
             }
             return;
+        }
+        try {
+            PackLoads.pushed(packet, serverData, connection);
+        } catch (Throwable ignored) {
         }
         try {
             ResourcePackInfo.pushed(packet, (Object) this instanceof ClientConfigurationPacketListenerImpl

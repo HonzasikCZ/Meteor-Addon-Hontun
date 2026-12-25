@@ -58,15 +58,15 @@ public class WHontunButton extends WButton implements IConditionalWidget, Hontun
 
     @Override
     protected void onRender(GuiRenderer renderer, double mouseX, double mouseY, double delta) {
-        if (!shouldRender(mouseOver)) return;
-
-        double hoverProgress = hoverAnimation.getProgress();
-
-        if (mouseOver && hoverProgress == 0)
-            hoverAnimation.start();
+        double hoverProgress = hoverAnimation.rawProgress();
 
         if (!mouseOver && hoverProgress > 0)
             hoverAnimation.reset();
+
+        if (!shouldRender(mouseOver)) return;
+
+        if (mouseOver && hoverProgress == 0)
+            hoverAnimation.start();
 
         style().paintButton(this, renderer, mouseX, mouseY);
     }

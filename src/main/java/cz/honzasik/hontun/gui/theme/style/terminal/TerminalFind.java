@@ -8,6 +8,7 @@ import cz.honzasik.hontun.gui.theme.widgets.container.WHontunWindow;
 import cz.honzasik.hontun.gui.util.search.SearchUtils;
 import cz.honzasik.hontun.gui.util.search.results.ModuleSearchResult;
 import cz.honzasik.hontun.gui.util.search.results.SettingSearchResult;
+import meteordevelopment.meteorclient.gui.GuiKeyEvents;
 import meteordevelopment.meteorclient.gui.WidgetScreen;
 import meteordevelopment.meteorclient.gui.renderer.GuiRenderer;
 import meteordevelopment.meteorclient.gui.utils.Cell;
@@ -22,6 +23,7 @@ import meteordevelopment.meteorclient.settings.StringSetting;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.utils.Utils;
+import meteordevelopment.meteorclient.utils.misc.input.Input;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
@@ -55,9 +57,11 @@ public class TerminalFind extends WWidget implements HontunWidget {
     private int scroll;
     private int visibleRows = 3;
     private double windowTop;
+    private boolean repeated;
 
     public TerminalFind(String initial) {
         if (initial != null) query.append(initial);
+        for (int key = 0; key < 512; key++) Input.setKeyState(key, false);
     }
 
     public static void build(HontunGuiTheme t, WidgetScreen screen, String query) {
@@ -215,6 +219,8 @@ public class TerminalFind extends WWidget implements HontunWidget {
 
     @Override
     protected void onRender(GuiRenderer renderer, double mouseX, double mouseY, double delta) {
+        repeated = false;
+        GuiKeyEvents.canUseKeys = false;
         HontunGuiTheme t = theme();
         TerminalGrid g = TerminalGrid.of(t);
 
@@ -370,6 +376,7 @@ public class TerminalFind extends WWidget implements HontunWidget {
 
     @Override
     public void onMouseMoved(double mouseX, double mouseY, double lastMouseX, double lastMouseY) {
+        if (mouseX == lastMouseX && mouseY == lastMouseY) return;
         int row = rowAt(mouseX, mouseY);
         if (row < 0) return;
         int index = results.indexOf(row);
@@ -422,15 +429,18 @@ public class TerminalFind extends WWidget implements HontunWidget {
 
     @Override
     public boolean onKeyPressed(KeyEvent input) {
-        return key(input);
+        boolean repeat = repeated;
+        repeated = false;
+        return key(input, repeat);
     }
 
     @Override
     public boolean onKeyRepeated(KeyEvent input) {
-        return key(input);
+        repeated = true;
+        return false;
     }
 
-    private boolean key(KeyEvent input) {
+    private boolean key(KeyEvent input, boolean repeat) {
         int k = input.key();
         int mods = input.modifiers();
 
@@ -445,11 +455,11 @@ public class TerminalFind extends WWidget implements HontunWidget {
             return true;
         }
         if (k == InputConstants.KEY_RETURN || k == InputConstants.KEY_NUMPADENTER) {
-            if (!results.isEmpty()) act(rows.get(results.get(selected)), false);
+            if (!repeat && !results.isEmpty()) act(rows.get(results.get(selected)), false);
             return true;
         }
         if (k == InputConstants.KEY_TAB) {
-            if (!results.isEmpty()) act(rows.get(results.get(selected)), true);
+            if (!repeat && !results.isEmpty()) act(rows.get(results.get(selected)), true);
             return true;
         }
         if (k == InputConstants.KEY_BACKSPACE) {

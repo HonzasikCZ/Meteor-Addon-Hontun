@@ -3,7 +3,6 @@ package cz.honzasik.hontun.commands;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import cz.honzasik.hontun.utils.SlotId;
 import meteordevelopment.meteorclient.commands.Command;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 
 public class SlotIdCommand extends Command {
     public SlotIdCommand() {
@@ -11,7 +10,7 @@ public class SlotIdCommand extends Command {
     }
 
     @Override
-    public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+    public void build(LiteralArgumentBuilder builder) {
         builder.then(literal("on").executes(ctx -> {
             if (SlotId.INSTANCE.enabled()) {
                 warning("Slot ID tooltips are already on.");

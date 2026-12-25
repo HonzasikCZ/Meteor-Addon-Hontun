@@ -121,6 +121,17 @@ public final class BotPasswords {
         return credentials(address, username).password();
     }
 
+    public String peek(String address, String username) {
+        String k = key(address);
+        String u = account(username);
+        synchronized (lock) {
+            load();
+            Server s = servers.get(k);
+            Account a = s == null ? null : s.accounts.get(u);
+            return a == null ? null : a.password;
+        }
+    }
+
     public boolean known(String address, String username) {
         String k = key(address);
         String u = account(username);

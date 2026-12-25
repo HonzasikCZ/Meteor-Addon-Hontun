@@ -12,6 +12,12 @@ public final class HontunCards {
     private HontunCards() {}
 
     public static void card(GuiGraphicsExtractor g, int x, int y, int w, int h, int argb) {
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        card(b, x, y, w, h, argb);
+        b.flush();
+    }
+
+    public static void card(HontunShapes.Fill g, int x, int y, int w, int h, int argb) {
         if (HontunTheme.modern()) {
             g.fill(x + 1, y, x + w - 1, y + 1, argb);
             if (h > 1) g.fill(x + 1, y + h - 1, x + w - 1, y + h, argb);
@@ -31,6 +37,40 @@ public final class HontunCards {
     }
 
     public static void border(GuiGraphicsExtractor g, int x, int y, int w, int h, int argb) {
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        border(b, x, y, w, h, argb);
+        b.flush();
+    }
+
+    public static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int fillArgb, int borderArgb) {
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x, y, x + w, y + h, fillArgb);
+        border(b, x, y, w, h, borderArgb);
+        b.flush();
+    }
+
+    public static void bevelBox(GuiGraphicsExtractor g, int x, int y, int w, int h, int fillArgb, int lightArgb, int darkArgb) {
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x, y, x + w, y + h, fillArgb);
+        bevel(b, x, y, w, h, lightArgb, darkArgb);
+        b.flush();
+    }
+
+    public static void framed(GuiGraphicsExtractor g, int x, int y, int w, int h, int fillArgb, int lineArgb) {
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x, y, x + w, y + h, fillArgb);
+        frame(b, x, y, w, h, lineArgb);
+        b.flush();
+    }
+
+    public static void frame(HontunShapes.Fill g, int x, int y, int w, int h, int argb) {
+        g.fill(x, y, x + w, y + 1, argb);
+        g.fill(x, y + h - 1, x + w, y + h, argb);
+        g.fill(x, y + 1, x + 1, y + h - 1, argb);
+        g.fill(x + w - 1, y + 1, x + w, y + h - 1, argb);
+    }
+
+    public static void border(HontunShapes.Fill g, int x, int y, int w, int h, int argb) {
         g.fill(x + 1, y, x + w - 1, y + 1, argb);
         g.fill(x + 1, y + h - 1, x + w - 1, y + h, argb);
         g.fill(x, y + 1, x + 1, y + h - 1, argb);
@@ -38,6 +78,12 @@ public final class HontunCards {
     }
 
     public static void bevel(GuiGraphicsExtractor g, int x, int y, int w, int h, int lightArgb, int darkArgb) {
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        bevel(b, x, y, w, h, lightArgb, darkArgb);
+        b.flush();
+    }
+
+    public static void bevel(HontunShapes.Fill g, int x, int y, int w, int h, int lightArgb, int darkArgb) {
         g.fill(x, y, x + w - 1, y + 1, lightArgb);
         g.fill(x, y, x + 1, y + h - 1, lightArgb);
         g.fill(x + 1, y + h - 1, x + w, y + h, darkArgb);
@@ -51,6 +97,12 @@ public final class HontunCards {
                     HontunTheme.argb(0x60, HontunTheme.overlay2()));
             return;
         }
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        surface(b, x, y, w, h, bgRgb, alpha);
+        b.flush();
+    }
+
+    private static void surface(HontunShapes.Fill g, int x, int y, int w, int h, int bgRgb, int alpha) {
         card(g, x, y, w, h, HontunTheme.argb(alpha, bgRgb));
         if (HontunTheme.modern()) {
             border(g, x, y, w, h, HontunTheme.argb(0x40, HontunTheme.overlay0()));
@@ -61,8 +113,8 @@ public final class HontunCards {
         }
     }
 
-    public static void leftBar(GuiGraphicsExtractor g, int x, int y, int h, int topArgb, int botArgb) {
-        g.fillGradient(x + 1, y + 2, x + 4, y + h - 2, topArgb, botArgb);
+    public static void leftBar(HontunShapes.Fill g, int x, int y, int h, int topArgb, int botArgb) {
+        g.gradient(x + 1, y + 2, x + 4, y + h - 2, topArgb, botArgb);
     }
 
     public static int bg(boolean active, boolean hovered, int accentTint) {
@@ -157,12 +209,14 @@ public final class HontunCards {
             return;
         }
         if (HontunTheme.modern()) {
-            surface(g, x, y, w, h, bg(active, hovered, accentTint), 0xFF);
+            HontunShapes.Batch b = new HontunShapes.Batch(g);
+            surface(b, x, y, w, h, bg(active, hovered, accentTint), 0xFF);
             if (active) {
-                leftBar(g, x, y, h,
+                leftBar(b, x, y, h,
                         HontunTheme.argb(0xFF, HontunTheme.accentHi()),
                         HontunTheme.argb(0xFF, HontunTheme.accentLo()));
             }
+            b.flush();
             return;
         }
 
@@ -183,11 +237,13 @@ public final class HontunCards {
                 : HontunTheme.argb(0x99, HontunTheme.surface1());
         int border = highlighted ? HontunTheme.argb(0xFF, HontunTheme.accentHi())
                 : HontunTheme.argb(0xAA, HontunTheme.accent());
-        g.fill(x, y, x2, y2, bg);
-        g.fill(x, y, x2, y + 1, border);
-        g.fill(x, y2 - 1, x2, y2, border);
-        g.fill(x, y, x + 1, y2, border);
-        g.fill(x2 - 1, y, x2, y2, border);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x, y, x2, y2, bg);
+        b.fill(x, y, x2, y + 1, border);
+        b.fill(x, y2 - 1, x2, y2, border);
+        b.fill(x, y, x + 1, y2, border);
+        b.fill(x2 - 1, y, x2, y2, border);
+        b.flush();
     }
 
     public static void vanillaSelection(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean focused) {

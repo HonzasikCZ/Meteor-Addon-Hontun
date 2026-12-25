@@ -3,6 +3,8 @@ package cz.honzasik.hontun.serverlog;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import cz.honzasik.hontun.utils.ChannelPlugins;
+import cz.honzasik.hontun.utils.PluginNames;
 
 import java.net.IDN;
 import java.util.ArrayList;
@@ -11,12 +13,13 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 
 public final class LogModel {
-    public static final int FORMAT = 2;
+    public static final int FORMAT = 7;
     public static final int MAX_VISITS = 200;
     public static final int MAX_PLAYERS = 50;
     public static final int MAX_PINGS = 40;
@@ -28,6 +31,9 @@ public final class LogModel {
     public static final int MAX_TEXT = 200;
     public static final int MAX_SHOTS = 20;
     public static final int MAX_TOTAL_SHOTS = 400;
+    public static final int MAX_MAPS = 128;
+    private static final int MAPS_PER_WORLD = 4;
+    private static final int MAX_SEEDS = 16;
 
     public static final String JOIN = "join";
     public static final String TRANSFER = "transfer";
@@ -43,10 +49,32 @@ public final class LogModel {
 
     private LogModel() {}
 
-    public record Ping(long at, int ms, int online, int max, int protocol, String version, boolean secureChat) {
+    private static void trim(List<Ping> pings) {
+        while (pings.size() > MAX_PINGS) {
+            boolean only = !pings.getFirst().failed();
+            for (int i = 1; only && i < pings.size(); i++) only = pings.get(i).failed();
+            pings.remove(only ? 1 : 0);
+        }
+    }
+
+    public record Ping(long at, int ms, int online, int max, int protocol, String version, boolean secureChat, boolean failed) {
         public Ping {
             ms = Math.max(0, ms);
             version = clip(version);
+        }
+
+        public Ping(long at, int ms, int online, int max, int protocol, String version, boolean secureChat) {
+            this(at, ms, online, max, protocol, version, secureChat, false);
+        }
+
+        public static Ping failed(long at) {
+            return new Ping(at, 0, -1, -1, 0, "", false, true);
+        }
+    }
+
+    public record Seed(String world, long hash, long seed, boolean verified, long at) {
+        public Seed {
+            world = clip(world);
         }
     }
 
@@ -77,12 +105,15 @@ public final class LogModel {
 
     public record Hop(int server, long at, String how, List<String> changes) {}
 
+    public record MapId(String world, String id, long firstAt, long lastAt, int joins) {}
+
     public record Snapshot(String software, String family, String confidence, String nameOrigin, String brand,
                            String proxy, boolean rewritesBrand, String version, String versionWhy, boolean versionExact,
                            String anticheat, String anticheatConfidence, String anticheatSource, boolean anticheatNone,
                            String world, List<String> levels, int maxPlayers, int viewDistance, int simulationDistance,
-                           int secureChat, int hardcore, List<String> plugins, List<String> players, List<Pack> packs,
-                           int cookies, int channels, List<String> channelNames, List<String> cookieNames) {}
+                           int secureChat, int hardcore, List<String> plugins, List<String> others, List<String> players,
+                           List<Pack> packs, int cookies, int channels, List<String> channelNames, List<String> cookieNames,
+                           Map<String, String> mapIds, boolean partial) {}
 
     public record Shot(long at, long firstAt, boolean bot, String note,
                        String software, String family, String confidence, String nameOrigin, String brand,
@@ -91,14 +122,16 @@ public final class LogModel {
                        String anticheat, String anticheatConfidence, String anticheatSource,
                        String world, List<String> levels, int maxPlayers, int viewDistance, int simulationDistance,
                        int secureChat, int hardcore, List<String> plugins, long pluginsAt, List<String> players,
-                       List<Pack> packs, int cookies, int channels, List<String> channelNames, List<String> cookieNames) {
+                       List<Pack> packs, int cookies, int channels, List<String> channelNames, List<String> cookieNames,
+                       boolean pluginsPart, boolean channelsAll) {
 
         static Shot from(ServerEntry e, long at, boolean bot, String note) {
             return new Shot(at, at, bot, note, e.software, e.family, e.confidence, e.nameOrigin, e.brand,
                     e.proxy, e.proxyKnown, e.rewritesBrand, e.version, e.versionWhy, e.versionExact,
                     e.anticheat, e.anticheatConfidence, e.anticheatSource, e.world, e.levels, e.maxPlayers,
                     e.viewDistance, e.simulationDistance, e.secureChat, e.hardcore, e.plugins, e.pluginsAt,
-                    e.players, e.packs, e.cookies, e.channels, e.channelNames, e.cookieNames);
+                    e.players, e.packs, e.cookies, e.channels, e.channelNames, e.cookieNames, e.pluginsPart,
+                    e.channelsAll);
         }
 
         Shot extend(Shot next) {
@@ -108,7 +141,8 @@ public final class LogModel {
                     next.versionExact, next.anticheat, next.anticheatConfidence, next.anticheatSource, next.world,
                     next.levels, next.maxPlayers, next.viewDistance, next.simulationDistance, next.secureChat,
                     next.hardcore, next.plugins, Math.max(pluginsAt, next.pluginsAt), next.players, next.packs,
-                    next.cookies, next.channels, next.channelNames, next.cookieNames);
+                    next.cookies, next.channels, next.channelNames, next.cookieNames, next.pluginsPart,
+                    next.channelsAll);
         }
 
         boolean sameData(Shot o) {
@@ -151,19 +185,33 @@ public final class LogModel {
         public int hardcore = -1;
         public List<String> plugins = List.of();
         public long pluginsAt;
+        public boolean pluginsPart;
         public List<String> players = List.of();
         public List<Pack> packs = List.of();
         public int cookies;
         public int channels;
         public List<String> channelNames = List.of();
+        public boolean channelsAll;
         public List<String> cookieNames = List.of();
         public List<Shot> history = List.of();
+        public List<MapId> maps = List.of();
+        public List<Seed> seeds = List.of();
+        public String name = "";
+        public boolean nameShared;
         public long firstSeen;
         public long lastSeen;
         public int visits;
 
         public String label() {
             return "Server " + index;
+        }
+
+        public String knownName() {
+            return nameShared || key == null || !key.startsWith("seed:") ? "" : name;
+        }
+
+        public Shot now() {
+            return Shot.from(this, lastSeen, false, "");
         }
 
         public int shotCount() {
@@ -203,13 +251,19 @@ public final class LogModel {
             e.hardcore = hardcore;
             e.plugins = plugins;
             e.pluginsAt = pluginsAt;
+            e.pluginsPart = pluginsPart;
             e.players = players;
             e.packs = packs;
             e.cookies = cookies;
             e.channels = channels;
             e.channelNames = channelNames;
+            e.channelsAll = channelsAll;
             e.cookieNames = cookieNames;
             e.history = history;
+            e.maps = maps;
+            e.seeds = seeds;
+            e.name = name;
+            e.nameShared = nameShared;
             e.firstSeen = firstSeen;
             e.lastSeen = lastSeen;
             e.visits = visits;
@@ -289,26 +343,31 @@ public final class LogModel {
         }
 
         public Ping lastPing() {
-            return pings.isEmpty() ? null : pings.get(pings.size() - 1);
+            for (int i = pings.size() - 1; i >= 0; i--) if (!pings.get(i).failed()) return pings.get(i);
+            return null;
         }
 
         public int pingMin() {
             int out = -1;
-            for (Ping p : pings) if (out < 0 || p.ms() < out) out = p.ms();
+            for (Ping p : pings) if (!p.failed() && (out < 0 || p.ms() < out)) out = p.ms();
             return out;
         }
 
         public int pingMax() {
             int out = -1;
-            for (Ping p : pings) out = Math.max(out, p.ms());
+            for (Ping p : pings) if (!p.failed()) out = Math.max(out, p.ms());
             return out;
         }
 
         public int pingAverage() {
-            if (pings.isEmpty()) return -1;
             long sum = 0L;
-            for (Ping p : pings) sum += p.ms();
-            return (int) Math.round(sum / (double) pings.size());
+            int n = 0;
+            for (Ping p : pings) {
+                if (p.failed()) continue;
+                sum += p.ms();
+                n++;
+            }
+            return n == 0 ? -1 : (int) Math.round(sum / (double) n);
         }
     }
 
@@ -323,6 +382,9 @@ public final class LogModel {
         long lastAt;
         boolean fresh;
         boolean named;
+        String name = "";
+        Seed seed;
+        final Set<String> mapped = new HashSet<>();
 
         HopState(int position, long at, String how, ServerKey key) {
             this.position = position;
@@ -369,9 +431,11 @@ public final class LogModel {
         }
 
         public void ping(Ping p) {
-            seen(p.at());
-            pings.add(p);
-            while (pings.size() > MAX_PINGS) pings.remove(0);
+            if (!p.failed()) seen(p.at());
+            int i = pings.size();
+            while (i > 0 && pings.get(i - 1).at() > p.at()) i--;
+            pings.add(i, p);
+            trim(pings);
         }
 
         public void address(Address a) {
@@ -446,6 +510,54 @@ public final class LogModel {
             h.lastAt = at;
             if (h.entry != null) apply(h);
             else if (softwareKnown(s.software()) && at - h.at >= RESOLVE_MS) resolve(h);
+        }
+
+        public void named(int hop, String name) {
+            HopState h = active != null && hop >= 1 && hop <= states.size() ? states.get(hop - 1) : null;
+            if (h == null) return;
+            h.name = clip(name);
+            name(h);
+        }
+
+        public void solved(int hop, Seed seed) {
+            HopState h = active != null && hop >= 1 && hop <= states.size() ? states.get(hop - 1) : null;
+            if (h == null || seed == null || seed.hash() == 0L) return;
+            h.seed = seed;
+            seed(h);
+        }
+
+        private void seed(HopState h) {
+            if (h.entry == null || h.seed == null) return;
+            List<Seed> next = new ArrayList<>(h.entry.seeds);
+            for (Seed x : next) if (x.hash() == h.seed.hash() && x.verified() && !h.seed.verified()) return;
+            next.removeIf(x -> x.hash() == h.seed.hash());
+            next.add(0, h.seed);
+            while (next.size() > MAX_SEEDS) next.remove(next.size() - 1);
+            h.entry.seeds = List.copyOf(next);
+        }
+
+        private void name(HopState h) {
+            if (h.entry == null || h.name.isEmpty()) return;
+            if (h.entry.name.isEmpty()) h.entry.name = h.name;
+            else if (!h.entry.name.equalsIgnoreCase(h.name)) h.entry.nameShared = true;
+        }
+
+        private void maps(HopState h, Map<String, String> ids) {
+            if (ids == null || ids.isEmpty()) return;
+            List<MapId> next = new ArrayList<>(h.entry.maps);
+            for (Map.Entry<String, String> m : ids.entrySet()) {
+                String world = clip(m.getKey()), id = clip(m.getValue());
+                if (world.isEmpty() || id.isEmpty()) continue;
+                MapId old = null;
+                for (MapId x : next) if (x.world().equals(world) && x.id().equals(id)) old = x;
+                boolean join = h.mapped.add(world + " " + id);
+                next.remove(old);
+                next.add(0, old == null ? new MapId(world, id, h.lastAt, h.lastAt, 1) : new MapId(world, id, old.firstAt(), h.lastAt, old.joins() + (join ? 1 : 0)));
+                int kept = 0;
+                for (int i = 0; i < next.size(); i++) if (next.get(i).world().equals(world) && ++kept > MAPS_PER_WORLD) next.remove(i--);
+            }
+            while (next.size() > MAX_MAPS) next.remove(next.size() - 1);
+            h.entry.maps = List.copyOf(next);
         }
 
         public void note(String text) {
@@ -565,6 +677,8 @@ public final class LogModel {
                 if (!h.key.dimension().isEmpty()) e.world = clip(h.key.dimension());
             }
             if (counted.add(e.index)) e.visits++;
+            name(h);
+            seed(h);
             changes(h);
         }
 
@@ -619,9 +733,14 @@ public final class LogModel {
             if (s.secureChat() >= 0) e.secureChat = s.secureChat();
             if (s.hardcore() >= 0) e.hardcore = s.hardcore();
             if (s.plugins() != null && !s.plugins().isEmpty()) {
-                e.plugins = clipAll(s.plugins(), MAX_PLUGINS);
+                Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+                names.addAll(s.plugins());
+                for (String p : e.plugins) if (s.partial() || s.others().contains(p.toLowerCase(Locale.ROOT))) names.add(p);
+                e.pluginsPart = s.partial() && (e.plugins.isEmpty() || e.pluginsPart);
+                e.plugins = clipAll(names, MAX_PLUGINS);
                 e.pluginsAt = h.lastAt;
             } else if (s.plugins() != null && e.plugins.isEmpty()) {
+                e.pluginsPart = s.partial() && (e.pluginsAt == 0L || e.pluginsPart);
                 e.pluginsAt = h.lastAt;
             }
             if (s.players() != null && !s.players().isEmpty()) {
@@ -629,10 +748,14 @@ public final class LogModel {
                 all.addAll(e.players);
                 e.players = clipAll(all, MAX_PLAYERS);
             }
+            maps(h, s.mapIds());
             if (s.packs() != null) e.packs = List.copyOf(s.packs().size() > MAX_LIST ? s.packs().subList(0, MAX_LIST) : s.packs());
             if (s.cookies() > 0) e.cookies = s.cookies();
             if (s.channels() > 0) e.channels = s.channels();
-            if (s.channelNames() != null && !s.channelNames().isEmpty()) e.channelNames = clipAll(s.channelNames(), MAX_LIST);
+            if (s.channelNames() != null && !s.channelNames().isEmpty()) {
+                e.channelNames = clipAll(s.channelNames(), MAX_LIST);
+                e.channelsAll = true;
+            }
             if (s.cookieNames() != null && !s.cookieNames().isEmpty()) e.cookieNames = clipAll(s.cookieNames(), MAX_LIST);
             changes(h);
         }
@@ -668,7 +791,8 @@ public final class LogModel {
             }
         }
         if (before.pluginsAt > 0L && now.pluginsAt > before.pluginsAt) {
-            String added = plugins("+", minus(now.plugins, before.plugins)), removed = plugins("-", minus(before.plugins, now.plugins));
+            String added = before.pluginsPart ? null : plugins("+", minus(now.plugins, before.plugins));
+            String removed = now.pluginsPart ? null : plugins("-", minus(before.plugins, now.plugins));
             if (added != null) out.add(added);
             if (removed != null) out.add(removed);
         }
@@ -826,6 +950,7 @@ public final class LogModel {
             x.addProperty("protocol", p.protocol());
             x.addProperty("version", p.version());
             x.addProperty("secureChat", p.secureChat());
+            if (p.failed()) x.addProperty("failed", true);
             pings.add(x);
         }
         o.add("pings", pings);
@@ -860,15 +985,45 @@ public final class LogModel {
         o.addProperty("hardcore", e.hardcore);
         o.add("plugins", array(e.plugins));
         o.addProperty("pluginsAt", e.pluginsAt);
+        if (e.pluginsPart) o.addProperty("pluginsPart", true);
         o.add("players", array(e.players));
         o.add("packs", writePacks(e.packs));
         o.addProperty("cookies", e.cookies);
         o.addProperty("channels", e.channels);
         o.add("channelNames", array(e.channelNames));
+        if (e.channelsAll) o.addProperty("channelsAll", true);
         o.add("cookieNames", array(e.cookieNames));
         JsonArray history = new JsonArray();
         for (Shot s : e.history) history.add(writeShot(s));
         o.add("history", history);
+        if (!e.maps.isEmpty()) {
+            JsonArray maps = new JsonArray();
+            for (MapId m : e.maps) {
+                JsonObject x = new JsonObject();
+                x.addProperty("world", m.world());
+                x.addProperty("id", m.id());
+                x.addProperty("firstAt", m.firstAt());
+                x.addProperty("lastAt", m.lastAt());
+                x.addProperty("joins", m.joins());
+                maps.add(x);
+            }
+            o.add("maps", maps);
+        }
+        if (!e.seeds.isEmpty()) {
+            JsonArray seeds = new JsonArray();
+            for (Seed s : e.seeds) {
+                JsonObject x = new JsonObject();
+                x.addProperty("world", s.world());
+                x.addProperty("hash", s.hash());
+                x.addProperty("seed", s.seed());
+                x.addProperty("verified", s.verified());
+                x.addProperty("at", s.at());
+                seeds.add(x);
+            }
+            o.add("seeds", seeds);
+        }
+        if (!e.name.isEmpty()) o.addProperty("name", e.name);
+        if (e.nameShared) o.addProperty("nameShared", true);
         o.addProperty("firstSeen", e.firstSeen);
         o.addProperty("lastSeen", e.lastSeen);
         o.addProperty("visits", e.visits);
@@ -919,11 +1074,13 @@ public final class LogModel {
         x.addProperty("hardcore", s.hardcore());
         x.add("plugins", array(s.plugins()));
         x.addProperty("pluginsAt", s.pluginsAt());
+        if (s.pluginsPart()) x.addProperty("pluginsPart", true);
         x.add("players", array(s.players()));
         x.add("packs", writePacks(s.packs()));
         x.addProperty("cookies", s.cookies());
         x.addProperty("channels", s.channels());
         x.add("channelNames", array(s.channelNames()));
+        if (s.channelsAll()) x.addProperty("channelsAll", true);
         x.add("cookieNames", array(s.cookieNames()));
         return x;
     }
@@ -951,6 +1108,11 @@ public final class LogModel {
     public static Log read(JsonElement root, String address) {
         if (root == null || !root.isJsonObject()) throw new IllegalArgumentException("not an object");
         JsonObject o = root.getAsJsonObject();
+        long format = num(o, "format", 0L);
+        if (format < 3L) dropChannelNames(o, "servers");
+        if (format < 4L) dropPingVerus(o, "servers");
+        if (format < 6L) dropUnlisted(o, "servers");
+        if (format < 7L) joinVoice(o, "servers");
         Log log = new Log(address);
         log.firstSeen = num(o, "firstSeen", 0L);
         log.lastSeen = num(o, "lastSeen", 0L);
@@ -974,9 +1136,57 @@ public final class LogModel {
         log.addresses.addAll(each(o, "addresses", LogModel::readAddress));
         while (log.addresses.size() > MAX_ADDRESSES) log.addresses.remove(log.addresses.size() - 1);
         log.pings.addAll(each(o, "pings", LogModel::readPing));
-        while (log.pings.size() > MAX_PINGS) log.pings.remove(0);
+        trim(log.pings);
         log.enforceShotBudget();
         return log;
+    }
+
+    private static void dropChannelNames(JsonObject o, String key) {
+        if (!(o.get(key) instanceof JsonArray entries)) return;
+        for (JsonElement e : entries) {
+            if (!(e instanceof JsonObject entry)) continue;
+            entry.add("plugins", array(ChannelPlugins.withoutChannelNames(strings(entry, "plugins", MAX_PLUGINS), strings(entry, "channelNames", MAX_LIST))));
+            dropChannelNames(entry, "history");
+        }
+    }
+
+    private static void dropPingVerus(JsonObject o, String key) {
+        if (!(o.get(key) instanceof JsonArray entries)) return;
+        for (JsonElement e : entries) {
+            if (!(e instanceof JsonObject entry)) continue;
+            if (str(entry, "anticheat").equals("Verus") && str(entry, "anticheatSource").equals("pings")) {
+                for (String field : List.of("anticheat", "anticheatConfidence", "anticheatSource")) entry.addProperty(field, "");
+            }
+            dropPingVerus(entry, "history");
+        }
+    }
+
+    private static void dropUnlisted(JsonObject o, String key) {
+        if (!(o.get(key) instanceof JsonArray entries)) return;
+        for (JsonElement e : entries) {
+            if (!(e instanceof JsonObject entry)) continue;
+            Set<String> kept = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            boolean cut = false;
+            for (String p : strings(entry, "plugins", MAX_PLUGINS)) {
+                String name = p.equals(p.toLowerCase(Locale.ROOT)) ? PluginNames.listed(p) : ChannelPlugins.canonical(p);
+                if (name == null) cut = true;
+                else kept.add(name);
+            }
+            entry.add("plugins", array(List.copyOf(kept)));
+            if (cut) entry.addProperty("pluginsPart", true);
+            dropUnlisted(entry, "history");
+        }
+    }
+
+    private static void joinVoice(JsonObject o, String key) {
+        if (!(o.get(key) instanceof JsonArray entries)) return;
+        for (JsonElement e : entries) {
+            if (!(e instanceof JsonObject entry)) continue;
+            Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            for (String p : strings(entry, "plugins", MAX_PLUGINS)) names.add(ChannelPlugins.canonical(p));
+            entry.add("plugins", array(List.copyOf(names)));
+            joinVoice(entry, "history");
+        }
     }
 
     private static ServerEntry readServer(JsonObject o) {
@@ -1007,11 +1217,13 @@ public final class LogModel {
         e.hardcore = (int) num(o, "hardcore", -1L);
         e.plugins = strings(o, "plugins", MAX_PLUGINS);
         e.pluginsAt = num(o, "pluginsAt", 0L);
+        e.pluginsPart = bool(o, "pluginsPart");
         e.players = strings(o, "players", MAX_PLAYERS);
         e.packs = readPacks(o, "packs");
         e.cookies = (int) num(o, "cookies", 0L);
         e.channels = (int) num(o, "channels", 0L);
         e.channelNames = strings(o, "channelNames", MAX_LIST);
+        e.channelsAll = bool(o, "channelsAll");
         e.cookieNames = strings(o, "cookieNames", MAX_LIST);
         e.firstSeen = num(o, "firstSeen", 0L);
         e.lastSeen = num(o, "lastSeen", 0L);
@@ -1020,6 +1232,14 @@ public final class LogModel {
         if (history.size() > MAX_SHOTS) history = history.subList(0, MAX_SHOTS);
         if (history.isEmpty()) history = List.of(Shot.from(e, e.lastSeen > 0 ? e.lastSeen : e.firstSeen, false, ""));
         e.history = List.copyOf(history);
+        List<MapId> maps = each(o, "maps", x -> str(x, "world").isEmpty() || str(x, "id").isEmpty() ? null
+                : new MapId(str(x, "world"), str(x, "id"), num(x, "firstAt", 0L), num(x, "lastAt", 0L), (int) num(x, "joins", 1L)));
+        e.maps = List.copyOf(maps.size() > MAX_MAPS ? maps.subList(0, MAX_MAPS) : maps);
+        List<Seed> seeds = each(o, "seeds", x -> num(x, "hash", 0L) == 0L || !x.has("seed") ? null
+                : new Seed(str(x, "world"), num(x, "hash", 0L), x.get("seed").getAsLong(), bool(x, "verified"), num(x, "at", 0L)));
+        e.seeds = List.copyOf(seeds.size() > MAX_SEEDS ? seeds.subList(0, MAX_SEEDS) : seeds);
+        e.name = str(o, "name");
+        e.nameShared = bool(o, "nameShared");
         return e;
     }
 
@@ -1040,7 +1260,8 @@ public final class LogModel {
                 (int) num(x, "simulationDistance", -1L), (int) num(x, "secureChat", -1L), (int) num(x, "hardcore", -1L),
                 strings(x, "plugins", MAX_PLUGINS), num(x, "pluginsAt", 0L), strings(x, "players", MAX_PLAYERS),
                 readPacks(x, "packs"), (int) num(x, "cookies", 0L), (int) num(x, "channels", 0L),
-                strings(x, "channelNames", MAX_LIST), strings(x, "cookieNames", MAX_LIST));
+                strings(x, "channelNames", MAX_LIST), strings(x, "cookieNames", MAX_LIST), bool(x, "pluginsPart"),
+                bool(x, "channelsAll"));
     }
 
     private static Visit readVisit(JsonObject o) {
@@ -1069,7 +1290,7 @@ public final class LogModel {
         long at = num(o, "at", 0L);
         if (at <= 0L) return null;
         return new Ping(at, (int) num(o, "ms", 0L), (int) num(o, "online", -1L), (int) num(o, "max", -1L),
-                (int) num(o, "protocol", 0L), str(o, "version"), bool(o, "secureChat"));
+                (int) num(o, "protocol", 0L), str(o, "version"), bool(o, "secureChat"), bool(o, "failed"));
     }
 
     private static <T> List<T> each(JsonObject o, String key, Function<JsonObject, T> reader) {

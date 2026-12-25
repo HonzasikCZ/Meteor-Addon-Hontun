@@ -1,10 +1,12 @@
 package cz.honzasik.hontun.bot.squad;
 
+
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.tree.RootCommandNode;
 import cz.honzasik.hontun.bot.AntibotVerifier;
 import cz.honzasik.hontun.bot.AuthHost;
 import cz.honzasik.hontun.bot.BotClient;
@@ -14,6 +16,7 @@ import cz.honzasik.hontun.bot.BotMovement;
 import cz.honzasik.hontun.bot.BotObserver;
 import cz.honzasik.hontun.bot.BotPhase;
 import cz.honzasik.hontun.bot.BotSettings;
+import cz.honzasik.hontun.bot.BotText;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.core.Holder;
@@ -25,6 +28,7 @@ import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
+import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveMobEffectPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
@@ -64,6 +68,7 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
     }
 
     static final Packet<?>[] NONE = new Packet<?>[0];
+    private static final String[] AUTH_ROOTS = {"register", "reg", "login", "l"};
 
     private static final ClientboundCommandsPacket.NodeBuilder<Object> NODES = new ClientboundCommandsPacket.NodeBuilder<>() {
         @Override
@@ -95,10 +100,13 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
     final AtomicReference<Vec3> motion = new AtomicReference<>();
     final AtomicReference<Vec3> push = new AtomicReference<>();
     final Pilot pilot;
+    final SquadLog.Ear ear = new SquadLog.Ear();
 
     volatile String dimension;
     volatile long seed;
     volatile int gameMode = -1;
+    volatile float health = 20.0f;
+    volatile float maxHealth = 20.0f;
     volatile int food = 20;
     volatile boolean dead;
     volatile boolean flying;
@@ -110,6 +118,7 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
     volatile int conduit = -1;
     volatile int fatigue = -1;
     volatile boolean slowFalling;
+    volatile boolean waterBreathing;
     volatile Teleport teleport;
     volatile int seq;
     volatile int spawns;
@@ -119,6 +128,8 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
     volatile boolean leaving;
     volatile boolean lean;
     volatile boolean keptData;
+    private int menuId;
+    private int menuBar = 36;
 
     boolean afk;
     boolean announced;
@@ -159,6 +170,10 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
 
     int queued() {
         return steps.size();
+    }
+
+    boolean breathing() {
+        return waterBreathing || conduit >= 0;
     }
 
     ItemStack heldItem() {
@@ -226,6 +241,7 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
             }
             case ClientboundSetHealthPacket p -> {
                 food = p.getFood();
+                health = p.getHealth();
                 dead = p.getHealth() <= 0.0f;
             }
             case ClientboundPlayerAbilitiesPacket p -> flying = p.isFlying();
@@ -246,22 +262,20 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
                 if (p.slot() >= 0 && p.slot() < 9) hotbar.set(p.slot(), p.contents());
             }
             case ClientboundContainerSetContentPacket p -> {
-                if (p.containerId() == 0) {
-                    List<ItemStack> items = p.items();
-                    for (int i = 0; i < 9; i++) {
-                        int idx = 36 + i;
-                        if (idx < items.size()) hotbar.set(i, items.get(idx));
-                    }
-                }
+                List<ItemStack> items = p.items();
+                menuId = p.containerId();
+                menuBar = menuId == 0 ? 36 : items.size() > 36 ? items.size() - 9 : -1;
+                if (menuBar >= 0) for (int i = 0; i < 9 && menuBar + i < items.size(); i++) hotbar.set(i, items.get(menuBar + i));
             }
             case ClientboundContainerSetSlotPacket p -> {
-                int s = p.getSlot();
-                if (p.getContainerId() == 0 && s >= 36 && s < 45) hotbar.set(s - 36, p.getItem());
+                int s = p.getSlot(), first = p.getContainerId() == 0 ? 36 : p.getContainerId() == menuId ? menuBar : -1;
+                if (first >= 0 && s >= first && s < first + 9) hotbar.set(s - first, p.getItem());
             }
             case ClientboundSetHeldSlotPacket p -> {
                 if (p.slot() >= 0 && p.slot() < 9) held = p.slot();
             }
             case ClientboundCommandsPacket p -> commandTree(b, p);
+            case ClientboundOpenScreenPacket p -> SquadLog.INSTANCE.menu(this, "Menu opened: ", p.getTitle());
             default -> {
             }
         }
@@ -276,10 +290,14 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
         push.set(null);
         jumpBoost = levitation = haste = conduit = fatigue = -1;
         slowFalling = false;
+        waterBreathing = false;
         if (login) {
             values.clear();
             bases.clear();
             attrs = Attrs.DEFAULT;
+            health = 20.0f;
+            maxHealth = 20.0f;
+            food = 20;
         } else if ((keep & ClientboundRespawnPacket.KEEP_ATTRIBUTE_MODIFIERS) == 0) {
             values.clear();
             values.putAll(bases);
@@ -311,6 +329,7 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
 
     private void rebuild() {
         Attrs d = Attrs.DEFAULT;
+        maxHealth = (float) value("max_health", 20.0);
         attrs = new Attrs(
             value("movement_speed", d.speed()),
             value("jump_strength", d.jump()),
@@ -342,18 +361,30 @@ final class SquadBot implements BotObserver, BotMovement, AuthHost {
             case "conduit_power" -> conduit = amplifier;
             case "mining_fatigue" -> fatigue = amplifier;
             case "slow_falling" -> slowFalling = amplifier >= 0;
+            case "water_breathing" -> waterBreathing = amplifier >= 0;
             default -> {
             }
         }
     }
 
     private void commandTree(BotClient b, ClientboundCommandsPacket tree) {
+        if (!settings().autoAuth.get()) return;
         RegistryAccess regs = b.registries();
         if (regs == null) return;
         try {
-            commands = new CommandDispatcher<>(tree.getRoot(CommandBuildContext.simple(regs, FeatureFlags.REGISTRY.allFlags()), NODES));
+            RootCommandNode<Object> root = tree.getRoot(CommandBuildContext.simple(regs, FeatureFlags.REGISTRY.allFlags()), NODES);
+            CommandDispatcher<Object> kept = new CommandDispatcher<>();
+            for (String name : AUTH_ROOTS) {
+                if (root.getChild(name) != null) kept.register(LiteralArgumentBuilder.literal(name));
+            }
+            commands = kept;
         } catch (Throwable ignored) {
         }
+    }
+
+    @Override
+    public void onText(BotClient b, BotText text) {
+        SquadLog.INSTANCE.heard(this, text);
     }
 
     @Override

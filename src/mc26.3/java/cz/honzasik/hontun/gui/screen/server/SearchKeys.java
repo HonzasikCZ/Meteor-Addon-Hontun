@@ -10,6 +10,10 @@ public final class SearchKeys {
         return event.shortcutKey() == 'f' && event.hasControlDownWithQuirk();
     }
 
+    public static boolean undo(KeyEvent event) {
+        return event.shortcutKey() == 'z' && event.hasControlDownWithQuirk() && !event.hasShiftDown() && !event.hasAltDown();
+    }
+
     public static int typed(KeyEvent event) {
         if (event.hasControlDownWithQuirk() || event.hasAltDown()) return -1;
         int key = event.shortcutKey();

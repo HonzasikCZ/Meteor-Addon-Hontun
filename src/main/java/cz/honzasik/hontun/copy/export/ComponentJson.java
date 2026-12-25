@@ -100,6 +100,15 @@ final class ComponentJson {
     static Object primitive(JsonPrimitive p) {
         if (p.isBoolean()) return p.getAsBoolean();
         if (p.isString()) return p.getAsString();
+        String s = p.getAsString();
+        if (s.indexOf('.') < 0 && s.indexOf('e') < 0 && s.indexOf('E') < 0) {
+            try {
+                long l = Long.parseLong(s);
+                if (l == (int) l) return (int) l;
+                return l;
+            } catch (NumberFormatException ignored) {
+            }
+        }
         double d = p.getAsDouble();
         if (d == Math.rint(d) && !p.getAsString().contains(".") && Math.abs(d) <= Integer.MAX_VALUE) return (int) d;
         if (d == Math.rint(d) && !p.getAsString().contains(".") && Math.abs(d) <= Long.MAX_VALUE) return (long) d;

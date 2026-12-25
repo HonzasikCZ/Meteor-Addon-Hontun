@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.gui.widget;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import cz.honzasik.hontun.utils.HontunTheme;
 import cz.honzasik.hontun.utils.VfpBridge;
 import net.minecraft.resources.Identifier;
@@ -44,13 +45,6 @@ public class VersionGridList extends ObjectSelectionList<VersionGridList.Row> {
     }
 
     @Override protected void extractListSeparators(GuiGraphicsExtractor g) {}
-
-    @Override
-    protected void extractScrollbar(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        if (!HontunTheme.modern() || !scrollable()) { super.extractScrollbar(g, mouseX, mouseY); return; }
-        HontunShapes.scrollbar(g, scrollBarX(), getY(), getBottom(), scrollbarWidth(),
-                scrollBarY(), scrollerHeight());
-    }
 
     @Override protected void extractSelection(GuiGraphicsExtractor g, Row e, int i) {}
 
@@ -146,6 +140,7 @@ public class VersionGridList extends ObjectSelectionList<VersionGridList.Row> {
 
         @Override
         public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+            if (e.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
             int cw = cellW();
             int local = (int) (e.x() - getX());
             int idx = local / (cw + GAP);

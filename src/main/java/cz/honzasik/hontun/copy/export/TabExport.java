@@ -6,12 +6,14 @@ import cz.honzasik.hontun.copy.Output;
 import cz.honzasik.hontun.copy.StyledText;
 import cz.honzasik.hontun.copy.Target;
 import cz.honzasik.hontun.copy.Yaml;
+import cz.honzasik.hontun.copy.capture.BossbarCapture;
 import cz.honzasik.hontun.copy.capture.Motion;
 import cz.honzasik.hontun.copy.capture.SidebarCapture;
 import cz.honzasik.hontun.copy.capture.TabCapture;
 import cz.honzasik.hontun.copy.format.Dialects;
 import cz.honzasik.hontun.copy.format.LegacyWriter;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -95,7 +97,7 @@ public final class TabExport {
         root.put("belowname-objective", below);
 
         root.put("prevent-spectator-effect", single("enabled", false));
-        root.put("bossbar", single("enabled", false));
+        root.put("bossbar", bossbar(state.bossbars, notes));
 
         Map<String, Object> scoreboard = Yaml.map();
         scoreboard.put("enabled", sidebar != null);
@@ -312,6 +314,36 @@ public final class TabExport {
         a.put("texts", texts);
         animations.put(name, a);
         return "%animation:" + name + "%";
+    }
+
+    private static Map<String, Object> bossbar(BossbarCapture.Snapshot snap, Notes notes) {
+        if (snap == null || snap.bars().isEmpty()) return single("enabled", false);
+        Map<String, Object> out = Yaml.map();
+        out.put("enabled", true);
+        out.put("toggle-command", "/bossbar");
+        out.put("remember-toggle-choice", false);
+        out.put("hidden-by-default", false);
+        Map<String, Object> bars = Yaml.map();
+        boolean flags = false;
+        int n = 1;
+        for (BossbarCapture.Bar bar : snap.bars()) {
+            Map<String, Object> b = Yaml.map();
+            b.put("style", bar.style());
+            b.put("color", bar.color());
+            b.put("progress", percent(bar.progress()));
+            b.put("text", LegacyWriter.write(bar.name(), Dialects.TAB, notes));
+            bars.put(snap.bars().size() == 1 ? "copied" : "copied_" + n, b);
+            n++;
+            if (bar.darken() || bar.music() || bar.fog()) flags = true;
+        }
+        out.put("bars", bars);
+        if (flags) notes.add("TAB can't make a boss bar darken the sky, play boss music or add fog, so that was left out");
+        return out;
+    }
+
+    private static String percent(float progress) {
+        double value = Math.max(0, Math.min(100, progress * 100.0));
+        return BigDecimal.valueOf(Math.round(value * 100.0) / 100.0).stripTrailingZeros().toPlainString();
     }
 
     static List<Object> lines(StyledText text, Notes notes) {

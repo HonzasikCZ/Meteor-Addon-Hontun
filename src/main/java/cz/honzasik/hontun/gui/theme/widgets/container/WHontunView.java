@@ -8,6 +8,8 @@ import meteordevelopment.meteorclient.gui.widgets.containers.WView;
 import meteordevelopment.meteorclient.utils.Utils;
 
 public class WHontunView extends WView implements HontunWidget {
+    private final double[] thumb = new double[4];
+
     @Override
     public void init() {
         maxHeight = Utils.getWindowHeight() - theme.scale(metrics().viewMaxHeightInset);
@@ -24,6 +26,14 @@ public class WHontunView extends WView implements HontunWidget {
     @Override
     protected double handleWidth() {
         return style().scrollbarWidth(theme());
+    }
+
+    @Override
+    public void onMouseMoved(double mouseX, double mouseY, double lastMouseX, double lastMouseY) {
+        super.onMouseMoved(mouseX, mouseY, lastMouseX, lastMouseY);
+        if (handleMouseOver || !canScroll || !hasScrollBar) return;
+        style().scrollbarThumb(this, thumb);
+        handleMouseOver = mouseX >= thumb[0] && mouseX <= thumb[0] + thumb[2] && mouseY >= thumb[1] && mouseY <= thumb[1] + thumb[3];
     }
 
     public boolean scrollable() {

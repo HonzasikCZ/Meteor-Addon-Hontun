@@ -40,6 +40,8 @@ public final class TextBudget {
 
     private static final String ELLIPSIS = "…";
     private static final int REMEMBER_NODES = 64;
+    private static final int QUICK_ROOM = 4_096;
+    private static final int QUICK_NODE = 32;
     private static final Optional<Boolean> STOP = Optional.of(Boolean.TRUE);
 
     private static final Cache<Component, Weight> WEIGHTS = CacheBuilder.newBuilder().weakKeys().maximumSize(4096).build();
@@ -66,6 +68,8 @@ public final class TextBudget {
             if (siblings.isEmpty() && text.getContents() instanceof PlainTextContents plain && plain.text().length() <= maxChars) return text;
 
             Language language = Language.getInstance();
+            if (quickRoom(text, language, Math.min(QUICK_ROOM, Math.min(maxChars, maxNodes))) >= 0) return text;
+
             int size = siblings.size();
             Flat flat = FLATTENED.getIfPresent(text);
             if (flat != null && flat.language == language && flat.siblings == size && flat.maxChars == maxChars && flat.maxNodes == maxNodes) {
@@ -90,6 +94,22 @@ public final class TextBudget {
         } catch (RuntimeException | StackOverflowError e) {
             return text;
         }
+    }
+
+    private static int quickRoom(Component text, Language language, int room) {
+        ComponentContents contents = text.getContents();
+        if (contents instanceof PlainTextContents plain) {
+            room -= Math.max(1, plain.text().length());
+        } else if (contents instanceof TranslatableContents translatable && translatable.getArgs().length == 0) {
+            String fallback = translatable.getFallback();
+            String line = fallback == null ? language.getOrDefault(translatable.getKey()) : language.getOrDefault(translatable.getKey(), fallback);
+            room -= 2 * line.length() + 2;
+        } else {
+            return -1;
+        }
+        List<Component> siblings = text.getSiblings();
+        for (int i = 0, n = siblings.size(); i < n && room >= 0; i++) room = quickRoom(siblings.get(i), language, room - QUICK_NODE);
+        return room;
     }
 
     public static boolean exceeds(List<? extends FormattedText> parts, int maxUnits, int maxNodes) {

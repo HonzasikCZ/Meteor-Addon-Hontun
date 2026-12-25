@@ -1,8 +1,10 @@
 package cz.honzasik.hontun.mixin.network.serverlog;
 
 import cz.honzasik.hontun.serverlog.LogModel;
+import cz.honzasik.hontun.serverlog.PingRound;
 import cz.honzasik.hontun.serverlog.ServerLog;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.ServerStatusPinger;
 import net.minecraft.network.protocol.ping.ClientboundPongResponsePacket;
 import net.minecraft.network.protocol.status.ClientboundStatusResponsePacket;
 import net.minecraft.network.protocol.status.ServerStatus;
@@ -20,12 +22,17 @@ public abstract class ServerLogPingMixin {
     @Final
     ServerData val$data;
 
+    @Shadow
+    @Final
+    ServerStatusPinger this$0;
+
     @Unique
     private ServerStatus hontun$status;
 
     @Inject(method = "handleStatusResponse", at = @At("HEAD"))
     private void hontun$keepStatus(ClientboundStatusResponsePacket packet, CallbackInfo ci) {
         if (hontun$status == null) hontun$status = packet.status();
+        PingRound.answered(this$0, val$data);
     }
 
     @Inject(method = "handlePongResponse", at = @At("RETURN"))

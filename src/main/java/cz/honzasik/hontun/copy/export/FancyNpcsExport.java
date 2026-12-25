@@ -9,10 +9,12 @@ import cz.honzasik.hontun.copy.Notes;
 import cz.honzasik.hontun.copy.Output;
 import cz.honzasik.hontun.copy.Target;
 import cz.honzasik.hontun.copy.Yaml;
+import cz.honzasik.hontun.copy.capture.Hologram;
 import cz.honzasik.hontun.copy.capture.Npc;
 import cz.honzasik.hontun.copy.format.MiniMessageWriter;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -32,13 +34,15 @@ public final class FancyNpcsExport {
         return "minecraft".equals(npc.namespace()) ? null : "it is a modded mob (" + npc.type() + ")";
     }
 
-    public static Output export(List<Npc> npcs) {
+    public static Output export(List<Npc> npcs, List<Hologram> holograms) {
         Output out = new Output(Target.FANCY_NPCS);
         Names names = new Names();
         Map<String, Object> all = Yaml.map();
+        List<Npc> shown = new ArrayList<>();
         for (Npc npc : npcs) {
             if (unsupported(npc) != null) continue;
             all.put(npc.fileUuid(), entry(npc, names, out));
+            shown.add(npc);
         }
         Map<String, Object> root = Yaml.map();
         root.put("npcs", all);
@@ -47,6 +51,12 @@ public final class FancyNpcsExport {
         notes.add("click actions, permissions, cooldowns, view rules and mirrored skins can't be seen from the client, they were left out");
         notes.add("World names are guessed from the dimension (world, world_nether, world_the_end), fix location.world if your worlds are named differently");
         notes.add("Stop the server before replacing FancyNpcs/npcs.yml and copy the FancyNpcs/.data folder along with it, FancyNpcs saves over npcs.yml while running");
+        boolean carries = shown.stream().anyMatch(npc -> !npc.carried().isEmpty());
+        if (carries || !holograms.isEmpty()) out.files.put(FancyExport.FILE, FancyExport.file(holograms, shown, notes));
+        if (carries) {
+            notes.add("the lines and items above the NPC are FancyHolograms holograms, copy the FancyHolograms folder too");
+            notes.add(FancyExport.STOP);
+        }
         return out;
     }
 
@@ -60,7 +70,7 @@ public final class FancyNpcsExport {
         m.put("type", new Yaml.Raw(npc.bukkitType()));
         Npc.Seat seat = npc.seat();
         String world = CopyStore.world(npc.dimension());
-        if (seat != null && npc.player()) m.put("location", location(world, seat.x(), seat.y(), seat.z(), npc.yaw(), npc.pitch()));
+        if (seat != null && npc.player()) m.put("location", location(world, seat.x(), seat.mount(), seat.z(), npc.yaw(), npc.pitch()));
         else m.put("location", location(world, npc.x(), npc.y(), npc.z(), npc.yaw(), npc.pitch()));
         m.put("showInTab", npc.tab());
         m.put("spawnEntity", true);
@@ -78,7 +88,6 @@ public final class FancyNpcsExport {
         if (!equipment.isEmpty()) m.put("equipment", equipment);
         Map<String, Object> attributes = attributes(npc, notes);
         if (!attributes.isEmpty()) m.put("attributes", attributes);
-        if (!npc.lines().isEmpty()) notes.add("FancyNpcs can't show hologram lines above an NPC, they were left out");
         if (npc.layers() != null && !npc.layers().all()) notes.add("FancyNpcs can't hide skin layers, all of them show");
         return m;
     }

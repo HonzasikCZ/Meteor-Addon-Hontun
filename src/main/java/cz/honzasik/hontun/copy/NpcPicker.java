@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.copy;
 
+import cz.honzasik.hontun.gui.hud.AimHint;
 import com.mojang.blaze3d.platform.InputConstants;
 import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.copy.capture.Npc;
@@ -38,6 +39,11 @@ public final class NpcPicker {
 
     public boolean active() {
         return active;
+    }
+
+    public boolean aiming() {
+        LivingEntity e = aimed;
+        return e != null && !e.isRemoved();
     }
 
     public void start(List<Target> targets) {
@@ -92,11 +98,18 @@ public final class NpcPicker {
             npc = null;
         }
         Copier.Report report = Copier.npc(npc, targets);
+        if (report.wrote()) AimHint.done("Copied", npc == null || npc.name() == null || npc.name().isBlank() ? "" : ", " + brief(npc.name().plain()));
+        else AimHint.failed("Nothing was copied");
         if (report.error() != null) {
             ChatUtils.errorPrefix("Copy", report.error());
             return;
         }
         ChatUtils.sendMsg(0, "Copy", ChatFormatting.LIGHT_PURPLE, Copier.describe(report.wrote() ? "NPC copied" : "Nothing was copied", report));
+    }
+
+    private static String brief(String name) {
+        String s = name.strip();
+        return s.length() > 24 ? s.substring(0, 23) + "…" : s;
     }
 
     @EventHandler
@@ -106,6 +119,6 @@ public final class NpcPicker {
     }
 
     public static Component hint() {
-        return Component.literal("Aim at an NPC (it gets a blue box) and left-click to copy it. Use .copy npc off to stop.");
+        return Component.literal("NPC copy mode is on, .copy npc off stops it.");
     }
 }

@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.gui.theme.widgets.container;
 
 import cz.honzasik.hontun.gui.api.animation.Direction;
+import cz.honzasik.hontun.gui.render.HontunRenderer;
 import cz.honzasik.hontun.gui.theme.HontunGuiTheme;
 import cz.honzasik.hontun.gui.theme.HontunWidget;
 import cz.honzasik.hontun.gui.theme.style.AnimRole;
@@ -92,7 +93,7 @@ public class WHontunSection extends WSection implements HontunWidget {
 
             invalidate();
 
-            renderer.scissorStart(x, y, width, contentHeight * progress + header.height);
+            HontunRenderer.get().clipStart(renderer, x, y, x + width, y + height);
         }
 
         boolean toReturn = super.render(renderer, mouseX, mouseY, delta);
@@ -104,9 +105,19 @@ public class WHontunSection extends WSection implements HontunWidget {
 
     @Override
     protected void renderWidget(WWidget widget, GuiRenderer renderer, double mouseX, double mouseY, double delta) {
-        if (expanded || animation.getProgress() > 0 || widget instanceof WHeader) {
+        if (!expanded && animation.getProgress() <= 0 && !(widget instanceof WHeader)) return;
+        if (!animation.isRunning() || widget instanceof WHeader) {
             widget.render(renderer, mouseX, mouseY, delta);
+            return;
         }
+
+        double fold = y + header.height;
+        double bottom = style().foldBottom(theme(), fold, y + height);
+        if (bottom - fold < 1) return;
+
+        HontunRenderer.get().clipStart(renderer, x, y, x + width, bottom);
+        widget.render(renderer, mouseX, mouseY, delta);
+        renderer.scissorEnd();
     }
 
     @Override

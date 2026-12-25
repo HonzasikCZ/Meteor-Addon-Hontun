@@ -17,10 +17,10 @@ public abstract class SlotIdEmptyTooltipMixin {
 
     @Shadow public abstract AbstractContainerMenu getMenu();
 
-    @Inject(method = "extractTooltip", at = @At("TAIL"))
+    @Inject(method = "extractTooltip", at = @At("HEAD"))
     private void hontun$slotIdEmptyTooltip(GuiGraphicsExtractor extractor, int mouseX, int mouseY, CallbackInfo ci) {
         if (!SlotId.INSTANCE.enabled()) return;
-        if (hoveredSlot == null || !hoveredSlot.getItem().isEmpty()) return;
+        if (hoveredSlot == null || !hoveredSlot.getItem().isEmpty() || !getMenu().getCarried().isEmpty()) return;
         int slotId = getMenu().slots.indexOf(hoveredSlot);
         if (slotId < 0) return;
         extractor.setTooltipForNextFrame(SlotId.INSTANCE.emptySlot(slotId), mouseX, mouseY);

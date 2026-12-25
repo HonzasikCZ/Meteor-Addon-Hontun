@@ -27,6 +27,12 @@ final class Body {
     static final double CROUCH = 1.5f;
     static final double EYE = 1.62f;
     static final double CROUCH_EYE = 1.27f;
+    static final double SWIM = 0.6f;
+    static final double SWIM_EYE = 0.4f;
+    static final int STAND = 0;
+    static final int CROUCHED = 1;
+    static final int SWIMMING = 2;
+    static final int MAX_AIR = 300;
 
     double x, y, z;
     double vx, vy, vz;
@@ -46,6 +52,11 @@ final class Body {
     BlockPos support;
     boolean supportNoBlocks;
     boolean inWater, inLava, eyeInWater;
+    boolean wasEye;
+    boolean swimming;
+    int pose;
+    int air = MAX_AIR;
+    boolean breathing;
     boolean landWet;
     double waterHeight, lavaHeight;
     float xxa, zza;
@@ -83,12 +94,28 @@ final class Body {
         landWet = false;
     }
 
+    void respawned() {
+        swimming = false;
+        pose = STAND;
+        air = MAX_AIR;
+        wasEye = false;
+        eyeInWater = false;
+    }
+
     double height() {
-        return crouching ? CROUCH : HEIGHT;
+        return size(pose);
+    }
+
+    private static double size(int p) {
+        return p == SWIMMING ? SWIM : p == CROUCHED ? CROUCH : HEIGHT;
     }
 
     double eyeHeight() {
-        return crouching ? CROUCH_EYE : EYE;
+        return pose == SWIMMING ? SWIM_EYE : pose == CROUCHED ? CROUCH_EYE : EYE;
+    }
+
+    boolean underWater() {
+        return wasEye && inWater;
     }
 
     AABB box() {
@@ -100,19 +127,31 @@ final class Body {
     }
 
     void tick(Level level, boolean fwd, boolean back, boolean left, boolean right, boolean jump, boolean sneak, boolean sprintKey) {
-        crouching = shift && fits(level, CROUCH) || !fits(level, HEIGHT) && fits(level, CROUCH);
-        shift = sneak;
+        wasEye = eyeInWater;
         fluids(level);
+        if (swimming) swimming = sprinting && inWater;
+        else swimming = sprinting && underWater() && level.getFluidState(blockPos()).is(FluidTags.WATER);
+        breathe(level);
+        crouching = !swimming && (fits(level, HEIGHT) ? shift : fits(level, CROUCH));
+        shift = sneak;
         boolean forwardImpulse = fwd && !back;
-        if (!sprinting && sprintKey && forwardImpulse && sprintPossible() && !crouching) sprinting = true;
-        if (sprinting && (!sprintPossible() || !forwardImpulse || horizontalCollision && !minorHorizontalCollision || crouching)) sprinting = false;
+        boolean slow = crouching || pose == SWIMMING && !inWater;
+        if (!sprinting && sprintKey && forwardImpulse && sprintPossible(false) && !(slow && !underWater())) sprinting = true;
+        if (sprinting) {
+            if (swimming) {
+                if (!sprintPossible(true) || !inWater || !forwardImpulse && !onGround && !shift) sprinting = false;
+            } else if (!sprintPossible(false) || !forwardImpulse || horizontalCollision && !minorHorizontalCollision) {
+                sprinting = false;
+            }
+        }
+        if (inWater && shift) vy -= 0.04f;
         if (noJumpDelay > 0) noJumpDelay--;
         if (vx * vx + vz * vz < 9.0E-6) {
             vx = 0.0;
             vz = 0.0;
         }
         if (Math.abs(vy) < 0.003) vy = 0.0;
-        input(fwd, back, left, right);
+        input(fwd, back, left, right, slow);
         jumping = jump;
         if (jumping) {
             double threshold = eyeHeight() < 0.4 ? 0.0 : 0.4;
@@ -129,21 +168,45 @@ final class Body {
             noJumpDelay = 0;
         }
         Vec3 in = new Vec3(xxa, 0.0, zza);
+        if (swimming) {
+            double look = -Mth.sin(pitch * ((float) Math.PI / 180));
+            double pull = look < -0.2 ? 0.085 : 0.06;
+            if (look <= 0.0 || jumping || !level.getFluidState(BlockPos.containing(x, y + 1.0 - 0.1, z)).isEmpty()) vy += (look - vy) * pull;
+        }
         if (inWater) water(level, in);
         else if (inLava) lava(level, in);
         else air(level, in);
         blocksInside(level);
+        pose(level);
     }
 
-    private boolean sprintPossible() {
-        return foodOk && !(inWater && !eyeInWater);
+    private void breathe(Level level) {
+        if (eyeInWater && !level.getBlockState(BlockPos.containing(x, y + eyeHeight(), z)).is(Blocks.BUBBLE_COLUMN)) {
+            if (!breathing) air = Math.max(-20, air - 1);
+        } else if (air < MAX_AIR) {
+            air = Math.min(MAX_AIR, air + 4);
+        }
+    }
+
+    private void pose(Level level) {
+        int want = swimming ? SWIMMING : shift ? CROUCHED : STAND;
+        if (fits(level, size(want))) {
+            pose = want;
+            return;
+        }
+        if (!fits(level, SWIM)) return;
+        pose = want != CROUCHED && fits(level, CROUCH) ? CROUCHED : SWIMMING;
+    }
+
+    private boolean sprintPossible(boolean shallowOk) {
+        return foodOk && (shallowOk || !(inWater && !underWater()));
     }
 
     private boolean fits(Level level, double h) {
         return level.noCollision(null, new AABB(x - HALF + 1.0E-7, y + 1.0E-7, z - HALF + 1.0E-7, x + HALF - 1.0E-7, y + h - 1.0E-7, z + HALF - 1.0E-7));
     }
 
-    private void input(boolean fwd, boolean back, boolean left, boolean right) {
+    private void input(boolean fwd, boolean back, boolean left, boolean right, boolean slow) {
         float l = left == right ? 0.0f : left ? 1.0f : -1.0f;
         float f = fwd == back ? 0.0f : fwd ? 1.0f : -1.0f;
         float len = Mth.sqrt(l * l + f * f);
@@ -155,7 +218,7 @@ final class Body {
         float ix = l / len, iy = f / len;
         ix *= 0.98f;
         iy *= 0.98f;
-        if (crouching) {
+        if (slow) {
             float s = (float) sneakFactor;
             ix *= s;
             iy *= s;
@@ -571,8 +634,10 @@ final class Body {
         int x0 = Mth.floor(b.minX), x1 = Mth.ceil(b.maxX);
         int y0 = Mth.floor(b.minY), y1 = Mth.ceil(b.maxY);
         int z0 = Mth.floor(b.minZ), z1 = Mth.ceil(b.maxZ);
+        int ex = Mth.floor(x), ez = Mth.floor(z);
+        double eyeY = y + eyeHeight();
         double water = 0.0, lava = 0.0;
-        boolean w = false, l = false;
+        boolean w = false, l = false, eye = false;
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
         for (int bx = x0; bx < x1; bx++) {
             for (int by = y0; by < y1; by++) {
@@ -584,10 +649,11 @@ final class Body {
                     if (top < b.minY) continue;
                     if (f.is(FluidTags.WATER)) {
                         w = true;
-                        water = Math.max(water, top - b.minY);
+                        water = Math.max(water, top - y);
+                        if (bx == ex && bz == ez && eyeY >= by && eyeY <= top) eye = true;
                     } else if (f.is(FluidTags.LAVA)) {
                         l = true;
-                        lava = Math.max(lava, top - b.minY);
+                        lava = Math.max(lava, top - y);
                     }
                 }
             }
@@ -596,11 +662,20 @@ final class Body {
         inLava = l && !w;
         waterHeight = water;
         lavaHeight = lava;
-        double ey = y + eyeHeight() - 0.11111111;
-        BlockPos ep = BlockPos.containing(x, ey, z);
-        FluidState ef = level.getFluidState(ep);
-        eyeInWater = ef.is(FluidTags.WATER) && ey < ep.getY() + ef.getHeight(level, ep);
+        eyeInWater = eye;
         if (inWater) fallDistance = 0;
+    }
+
+    double surface(Level level) {
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z));
+        double top = Double.NaN;
+        for (int i = 0; i < 40; i++) {
+            FluidState f = level.getFluidState(p);
+            if (!f.is(FluidTags.WATER)) break;
+            top = p.getY() + f.getHeight(level, p);
+            p.move(Direction.UP);
+        }
+        return top;
     }
 
     private void blocksInside(Level level) {

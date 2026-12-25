@@ -9,16 +9,21 @@ import java.util.Map;
 import java.util.UUID;
 
 public record Npc(String uuid, String type, String dimension, double x, double y, double z, Seat seat,
-                  float yaw, float pitch, Look look, StyledText name, Nameplate nameplate, List<StyledText> lines,
-                  Skin skin, Layers layers, Map<String, Item> equipment, String pose, boolean glowing, String glowColor,
+                  float yaw, float pitch, Look look, StyledText name, Nameplate nameplate, Plate namePlate, List<StyledText> lines, List<Plate> linePlates,
+                  List<Carried> carried, Skin skin, Layers layers, Map<String, Item> equipment, String pose, boolean glowing, String glowColor,
                   boolean invisible, double scale, boolean baby, boolean ageable, String profession, String villagerType,
-                  int villagerLevel, boolean tab, boolean collidable, List<String> notes) {
+                  int villagerLevel, boolean tab, boolean collidable, double height, List<String> notes, List<String> lineNotes) {
+
+    public static final String AS_PLAYER = "the mannequin was copied as a player NPC";
 
     public enum Look { YES, NO, UNSURE }
 
     public enum Nameplate { SHOWN, HIDDEN, HOVER }
 
-    public record Seat(double x, double y, double z) {}
+    public record Seat(double x, double y, double z, double mount) {}
+
+    public record Plate(double y, double scale, String billboard, float yaw, float pitch, int lineWidth, boolean shadow, int background,
+                        boolean defaultBackground, boolean seeThrough, boolean joined) {}
 
     public record Skin(String value, String signature, String url, String profileId, boolean slim) {}
 
@@ -31,6 +36,8 @@ public record Npc(String uuid, String type, String dimension, double x, double y
 
     public record Item(ItemInfo info, String patch) {}
 
+    public record Carried(Hologram hologram, boolean mounted) {}
+
     @Override
     public StyledText name() {
         return name == null ? StyledText.EMPTY : name;
@@ -42,6 +49,11 @@ public record Npc(String uuid, String type, String dimension, double x, double y
     }
 
     @Override
+    public List<Carried> carried() {
+        return carried == null ? List.of() : carried;
+    }
+
+    @Override
     public Map<String, Item> equipment() {
         return equipment == null ? Map.of() : equipment;
     }
@@ -49,6 +61,11 @@ public record Npc(String uuid, String type, String dimension, double x, double y
     @Override
     public List<String> notes() {
         return notes == null ? List.of() : notes;
+    }
+
+    @Override
+    public List<String> lineNotes() {
+        return lineNotes == null ? List.of() : lineNotes;
     }
 
     public boolean sameNpc(Npc o) {
@@ -77,6 +94,10 @@ public record Npc(String uuid, String type, String dimension, double x, double y
 
     public boolean sitting() {
         return seat != null;
+    }
+
+    public boolean nameDrawn() {
+        return nameplate != Nameplate.HIDDEN && namePlate != null;
     }
 
     public String fileUuid() {

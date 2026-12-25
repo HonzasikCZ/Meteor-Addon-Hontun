@@ -30,6 +30,7 @@ public class HontunVersionScreen extends HontunScreen {
 
     @Override
     protected void buildContent() {
+        if (list != null) savedScroll = list.getScroll();
         if (!VfpBridge.available()) {
             addRenderableWidget(Button.builder(Component.literal("ViaFabricPlus is not installed"), b -> onClose())
                     .bounds(contentLeft(), contentTop() + 40, contentWidth(), 20).build());
@@ -73,14 +74,11 @@ public class HontunVersionScreen extends HontunScreen {
     private void select(Object handle) {
         if (perServerSink != null) {
             perServerSink.accept(handle);
-            if (list != null) savedScroll = list.getScroll();
             rebuildWidgets();
             return;
         }
         if (handle == null) return;
         VfpBridge.setTarget(handle);
-
-        if (list != null) savedScroll = list.getScroll();
         rebuildWidgets();
     }
 }

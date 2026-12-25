@@ -5,6 +5,7 @@ import meteordevelopment.meteorclient.systems.modules.Modules;
 
 import java.time.LocalTime;
 import java.util.IdentityHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 public final class TerminalLog {
@@ -17,7 +18,7 @@ public final class TerminalLog {
 
     public static void post(String text) {
         LocalTime now = LocalTime.now();
-        message = String.format("[%02d:%02d:%02d] %s", now.getHour(), now.getMinute(), now.getSecond(), text);
+        message = String.format(Locale.ROOT, "[%02d:%02d:%02d] %s", now.getHour(), now.getMinute(), now.getSecond(), text);
         postedAt = System.currentTimeMillis();
     }
 

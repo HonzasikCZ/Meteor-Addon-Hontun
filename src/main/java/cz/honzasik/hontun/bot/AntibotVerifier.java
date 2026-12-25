@@ -29,6 +29,7 @@ public final class AntibotVerifier implements BotObserver {
     private static final int GRAVITY_TICKS = 60;
     private static final int VEHICLE_TICKS = 30;
     private static final long DETACH_DELAY_MS = 500L;
+    private static final int TIMEOUT_TICKS = 600;
     private static final float MAP_CONFIDENCE = 0.75f;
 
     public enum Stage { IDLE, GRAVITY, PROTOCOL, VEHICLE, CAPTCHA, PASSED, FAILED }
@@ -55,6 +56,7 @@ public final class AntibotVerifier implements BotObserver {
     private int tickCount;
     private long passedAt;
     private String detectedSystem;
+    private String hinted;
     private String brandReceived;
     private boolean protocolDone;
     private boolean slotEchoed;
@@ -109,13 +111,19 @@ public final class AntibotVerifier implements BotObserver {
     }
 
     public void hintSystem(String name) {
-        if (name != null && !name.isEmpty()) detectedSystem = name;
+        if (name == null || name.isEmpty()) return;
+        hinted = name;
+        detectedSystem = name;
     }
 
     @Override
     public void onPhase(BotClient b, BotPhase from, BotPhase to) {
         if (b != bot) return;
-        if (to == BotPhase.PLAY) {
+        if (to == BotPhase.CONFIGURATION) {
+            brandReceived = null;
+            detectedSystem = hinted;
+        } else if (to == BotPhase.PLAY) {
+            restoreMovement();
             resetState();
         } else if (to == BotPhase.CLOSED) {
             resetAll();
@@ -142,8 +150,7 @@ public final class AntibotVerifier implements BotObserver {
                 gravityDeltaY = 0.0;
                 gravityTicks = 0;
                 gravityLanded = false;
-                previousMovement = b.movement();
-                b.movement(new GravityMovement());
+                fall(b);
                 LOG.info("[Hontun] Antibot verifier active, starting gravity check (maxP={}, view={}, sim={})",
                     loginMaxPlayers, loginChunkRadius, loginSimDistance);
             }
@@ -263,6 +270,13 @@ public final class AntibotVerifier implements BotObserver {
     public void onTick(BotClient b) {
         if (b != bot) return;
         tickCount++;
+        if (tickCount > TIMEOUT_TICKS && isActive() && stage != Stage.CAPTCHA) {
+            LOG.info("[Hontun] Antibot verifier gave up, nothing happened for {} s", TIMEOUT_TICKS / 20);
+            restoreMovement();
+            stage = Stage.IDLE;
+            limboDetected = false;
+            return;
+        }
 
         Stage s = stage;
 
@@ -311,14 +325,13 @@ public final class AntibotVerifier implements BotObserver {
 
     private void lateActivate() {
         BotClient b = bot;
-        if (b == null) return;
+        if (b == null || tickCount > TIMEOUT_TICKS) return;
         limboDetected = true;
         selfEntityId = b.entityId();
         gravityDeltaY = 0.0;
         gravityTicks = 0;
         gravityLanded = false;
-        previousMovement = b.movement();
-        b.movement(new GravityMovement());
+        fall(b);
         stage = Stage.GRAVITY;
         LOG.info("[Hontun] Antibot verifier late-activated by protocol echo (maxP={}, view={}, sim={})",
             loginMaxPlayers, loginChunkRadius, loginSimDistance);
@@ -433,28 +446,31 @@ public final class AntibotVerifier implements BotObserver {
         swingEchoed = false;
         offHandSwingEchoed = false;
         vehicleType = null;
-        brandReceived = null;
         loginMaxPlayers = -1;
         loginChunkRadius = -1;
         loginSimDistance = -1;
         limboDetected = false;
-        detectedSystem = null;
     }
 
     private void resetAll() {
         restoreMovement();
         resetState();
+        brandReceived = null;
+        detectedSystem = hinted;
         selfEntityId = -1;
         verified = false;
+    }
+
+    private void fall(BotClient b) {
+        BotMovement current = b.movement();
+        if (!(current instanceof GravityMovement)) previousMovement = current;
+        b.movement(new GravityMovement());
     }
 
     private void restoreMovement() {
         BotClient b = bot;
         if (b == null) return;
-        BotMovement prev = previousMovement;
-        if (prev != null && b.movement() instanceof GravityMovement) {
-            b.movement(prev);
-        }
+        if (b.movement() instanceof GravityMovement) b.movement(previousMovement);
         previousMovement = null;
     }
 

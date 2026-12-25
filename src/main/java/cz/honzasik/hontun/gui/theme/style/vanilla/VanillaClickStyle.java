@@ -818,6 +818,19 @@ public class VanillaClickStyle extends ClickStyle {
     }
 
     @Override
+    public void scrollbarThumb(WHontunView v, double[] out) {
+        double p = u(v.theme());
+        double bar = v.barHeight();
+        double range = v.height - bar;
+        double fraction = range > 0 ? Math.clamp((v.barY() - v.y) / range, 0.0, 1.0) : 0;
+        double h = Math.min(v.height, Math.max(32 * p, bar));
+        out[0] = v.barX();
+        out[1] = v.y + (v.height - h) * fraction;
+        out[2] = v.barWidth();
+        out[3] = h;
+    }
+
+    @Override
     public void paintScrollbar(WHontunView v, GuiRenderer renderer, double mouseX, double mouseY) {
         if (!v.scrollable() || !v.hasScrollBar) return;
 
@@ -1136,7 +1149,7 @@ public class VanillaClickStyle extends ClickStyle {
         Color custom = b.customColor();
         int ink = custom != null ? custom.getPacked() : framed ? EDIT_TEXT : face ? faceText(t) : t.textColor().getPacked();
 
-        if (framed) renderer.scissorStart(x + 4 * p, y, Math.max(0, w - 8 * p), h);
+        if (framed) renderer.scissorStart(x + 4 * p, y, Math.max(0, w - 2 * b.pad()), h);
         else renderer.scissorStart(x, y, w, h);
 
         String value = b.textValue();

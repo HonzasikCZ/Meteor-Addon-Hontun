@@ -1,7 +1,6 @@
 package cz.honzasik.hontun.mixin.client.button;
 
 import cz.honzasik.hontun.utils.HontunFont;
-import cz.honzasik.hontun.utils.HontunTheme;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractStringWidget;
 import net.minecraft.client.gui.components.StringWidget;
@@ -20,17 +19,17 @@ public abstract class StringWidgetMonoMixin extends AbstractStringWidget {
 
     @Inject(method = "<init>(Lnet/minecraft/network/chat/Component;Lnet/minecraft/client/gui/Font;)V", at = @At("RETURN"))
     private void hontun$monoInit(Component message, Font font, CallbackInfo ci) {
-        hontun$fitMono();
+        hontun$fitFont();
     }
 
     @Inject(method = "setMessage", at = @At("TAIL"))
     private void hontun$monoMessage(Component message, CallbackInfo ci) {
-        hontun$fitMono();
+        hontun$fitFont();
     }
 
     @Unique
-    private void hontun$fitMono() {
-        if (!HontunTheme.terminal() || !HontunFont.active()) return;
+    private void hontun$fitFont() {
+        if (!HontunFont.active()) return;
         setWidth(getFont().width(getMessage().getVisualOrderText()));
     }
 }

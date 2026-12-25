@@ -133,6 +133,44 @@ public final class VfpBridge {
         return out;
     }
 
+    public static Object find(String name, int protocol) {
+        String wanted = name == null ? "" : name.strip();
+        Object byId = null;
+        for (Version v : versions()) {
+            if (v.id() < 0) continue;
+            if (!wanted.isEmpty() && covers(v.name(), wanted)) return v.handle();
+            if (v.id() == protocol) byId = v.handle();
+        }
+        return byId;
+    }
+
+    private static boolean covers(String label, String wanted) {
+        if (label.equals(wanted)) return true;
+        int dash = label.indexOf('-');
+        if (dash <= 0) return false;
+        int[] from = numbers(label.substring(0, dash)), to = numbers(label.substring(dash + 1)), v = numbers(wanted);
+        return from != null && to != null && v != null && compare(from, v) <= 0 && compare(v, to) <= 0;
+    }
+
+    private static int[] numbers(String s) {
+        String[] parts = s.strip().split("\\.");
+        if (parts.length < 2 || parts.length > 3) return null;
+        int[] out = new int[3];
+        try {
+            for (int i = 0; i < parts.length; i++) out[i] = Integer.parseInt(parts[i]);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return out;
+    }
+
+    private static int compare(int[] a, int[] b) {
+        for (int i = 0; i < 3; i++) {
+            if (a[i] != b[i]) return Integer.compare(a[i], b[i]);
+        }
+        return 0;
+    }
+
     public static Object autoDetect() {
         return ready() ? autoDetect : null;
     }

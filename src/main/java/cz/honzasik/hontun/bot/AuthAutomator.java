@@ -397,7 +397,7 @@ public final class AuthAutomator implements BotObserver {
             giveUp(a == Action.LOGIN ? "The server refused the stored password" : "The server refused the password, gave up");
             return true;
         }
-        if (r.wait) {
+        if (r.wait && !r.success && !r.alreadyLogged) {
             retry(now, WAIT_RETRY_MS);
             return true;
         }
@@ -609,7 +609,10 @@ public final class AuthAutomator implements BotObserver {
             giveUp(d.passwords >= 2 ? REGISTERING : LOGGING_IN, "The join dialog wants a captcha the bot cannot read");
             return;
         }
-        if (d.passwords == 0) return;
+        if (d.passwords == 0) {
+            if (state == State.IDLE || state == State.DONE) release();
+            return;
+        }
         Action want;
         if (d.passwords >= 2) want = Action.REGISTER;
         else {

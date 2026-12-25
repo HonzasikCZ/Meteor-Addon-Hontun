@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.mixin.client.hotbar;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.utils.HontunTheme;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.Hud;
@@ -19,17 +20,19 @@ public abstract class HotbarStyleMixin {
         if (HontunTheme.terminal()) { cz.honzasik.hontun.gui.widget.TerminalWidgets.hotbarFrame(g, x, y, w, h); return; }
 
         int accent = HontunTheme.accent();
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         if (HontunTheme.modern()) {
-            g.fill(x, y, x + w, y + h, HontunTheme.argb(0x66, HontunTheme.surface0()));
-            g.fill(x, y + h - 1, x + w, y + h, HontunTheme.argb(0x99, accent));
+            b.fill(x, y, x + w, y + h, HontunTheme.argb(0x66, HontunTheme.surface0()));
+            b.fill(x, y + h - 1, x + w, y + h, HontunTheme.argb(0x99, accent));
         } else {
             int border = HontunTheme.argb(0xCC, accent);
-            g.fill(x, y, x + w, y + h, HontunTheme.argb(0xB0, HontunTheme.base()));
-            g.fill(x, y, x + w, y + 1, border);
-            g.fill(x, y + h - 1, x + w, y + h, border);
-            g.fill(x, y, x + 1, y + h, border);
-            g.fill(x + w - 1, y, x + w, y + h, border);
+            b.fill(x, y, x + w, y + h, HontunTheme.argb(0xB0, HontunTheme.base()));
+            b.fill(x, y, x + w, y + 1, border);
+            b.fill(x, y + h - 1, x + w, y + h, border);
+            b.fill(x, y, x + 1, y + h, border);
+            b.fill(x + w - 1, y, x + w, y + h, border);
         }
+        b.flush();
     }
 
     @Redirect(method = "extractItemHotbar", at = @At(value = "INVOKE", target = BLIT, ordinal = 1))
@@ -38,9 +41,11 @@ public abstract class HotbarStyleMixin {
         if (HontunTheme.terminal()) { cz.honzasik.hontun.gui.widget.TerminalWidgets.hotbarSelection(g, x, y, w, h); return; }
 
         int c = HontunTheme.argb(0xFF, HontunTheme.accentHi());
-        g.fill(x, y, x + w, y + 1, c);
-        g.fill(x, y + h - 1, x + w, y + h, c);
-        g.fill(x, y, x + 1, y + h, c);
-        g.fill(x + w - 1, y, x + w, y + h, c);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x, y, x + w, y + 1, c);
+        b.fill(x, y + h - 1, x + w, y + h, c);
+        b.fill(x, y, x + 1, y + h, c);
+        b.fill(x + w - 1, y, x + w, y + h, c);
+        b.flush();
     }
 }

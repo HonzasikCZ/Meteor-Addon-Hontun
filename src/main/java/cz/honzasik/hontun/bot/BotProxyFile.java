@@ -13,7 +13,10 @@ public final class BotProxyFile {
     public static final int MAX = 5000;
     private static final long MAX_FILE = 4L << 20;
 
+    private static final long RECHECK_NS = 500_000_000L;
+
     private static volatile Loaded cache;
+    private static volatile long checkedAt;
 
     private BotProxyFile() {
     }
@@ -28,6 +31,17 @@ public final class BotProxyFile {
         BotProxy.Type type = defType == null ? BotProxy.Type.SOCKS5 : defType;
         String path = rawPath == null ? "" : rawPath.strip();
         if (path.isEmpty()) return new Loaded("", type, List.of(), 0, 0L, 0L, "no file set");
+        Loaded hit = cache;
+        if (hit != null && (!hit.path.equals(path) || hit.type != type)) hit = null;
+        long now = System.nanoTime();
+        if (hit != null && now - checkedAt < RECHECK_NS) return hit;
+        Loaded made = load(path, type, hit);
+        cache = made;
+        checkedAt = now;
+        return made;
+    }
+
+    private static Loaded load(String path, BotProxy.Type type, Loaded hit) {
         Path p;
         try {
             p = Path.of(path);
@@ -44,17 +58,15 @@ public final class BotProxyFile {
             return new Loaded(path, type, List.of(), 0, 0L, 0L, "file not found");
         }
         if (size > MAX_FILE) return new Loaded(path, type, List.of(), 0, mtime, size, "file too large");
-        Loaded hit = cache;
-        if (hit != null && hit.path.equals(path) && hit.type == type && hit.mtime == mtime && hit.size == size) return hit;
-        Loaded made = read(p, path, type, mtime, size);
-        cache = made;
-        return made;
+        if (hit != null && hit.error == null && hit.mtime == mtime && hit.size == size) return hit;
+        return read(p, path, type, mtime, size);
     }
 
     private static Loaded read(Path p, String path, BotProxy.Type type, long mtime, long size) {
         List<String> lines;
         try {
-            lines = Files.readAllLines(p, StandardCharsets.UTF_8);
+            String text = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+            lines = (text.startsWith("\uFEFF") ? text.substring(1) : text).lines().toList();
         } catch (IOException e) {
             return new Loaded(path, type, List.of(), 0, mtime, size, "cannot read file");
         }

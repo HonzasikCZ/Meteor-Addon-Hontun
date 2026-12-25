@@ -6,6 +6,7 @@ import cz.honzasik.hontun.bot.BotProxy;
 import cz.honzasik.hontun.bot.BotProxyFile;
 import cz.honzasik.hontun.bot.BotSettings;
 import cz.honzasik.hontun.bot.squad.Squad;
+import cz.honzasik.hontun.gui.hud.BotCard;
 import cz.honzasik.hontun.gui.screen.HontunScreen;
 import cz.honzasik.hontun.gui.widget.HontunCards;
 import cz.honzasik.hontun.gui.widget.HontunIcons;
@@ -21,6 +22,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Util;
 
 import java.time.Instant;
@@ -29,6 +31,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -72,7 +75,7 @@ public final class BotSettingsScreen extends HontunScreen {
     private static final IntPredicate NAME_CHAR = cp -> cp < 0x10000 && BotNames.isAllowedChar((char) cp);
     private static final IntPredicate PLAYER_CHAR = cp -> cp < 0x10000 && Squad.playerNameChar(cp);
     private static final IntPredicate CHAT_CHAR = cp -> cp >= 32 && cp != 127 && cp != 167;
-    private static final int STEP_H = 12, WIDE = 620, COL_GAP = 16;
+    private static final int STEP_H = 12, WIDE = 620, COL_GAP = 16, KICK_ROWS = 6;
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
 
     Section section;
@@ -85,6 +88,8 @@ public final class BotSettingsScreen extends HontunScreen {
     private String dragKey;
     private int dragX, dragW;
     private DoubleConsumer dragSlide;
+    private boolean draggingBar;
+    private double dragOffset;
     private String portText;
     private long builtAt;
     private int squadVersion;
@@ -102,6 +107,7 @@ public final class BotSettingsScreen extends HontunScreen {
     private int consoleSeen;
     private boolean consoleAll;
     private int consoleBot;
+    private final Map<Doc.Line, int[]> botRows = new IdentityHashMap<>();
 
     public BotSettingsScreen(Screen parent) {
         super(Component.literal("Bot settings"), parent);
@@ -192,6 +198,7 @@ public final class BotSettingsScreen extends HontunScreen {
 
     void rebuild() {
         specs.clear();
+        botRows.clear();
         Doc d = build(vw);
         if (HontunTheme.smog() && d.height > vh) d = build(vw - 9);
         doc = d;
@@ -677,6 +684,7 @@ public final class BotSettingsScreen extends HontunScreen {
         checkRow(d, w, "Copy actions", "Hit and mine like the player, works while the bots copy movement", s.copyActions,
                 mode == BotSettings.FollowMode.OFF);
         checkRow(d, w, "Hostile", "Go after whoever the player hits and whatever hurts them", s.hostile, false);
+        choiceRow(d, w, "PvP", "1.8 clicks fast and strafes, 1.9 waits for the cooldown and jumps for crits", s.pvp, BotSettings.PvpMode.values(), new String[]{"1.8", "1.9"}, false);
         checkRow(d, w, "Copy chat", "Send every chat message you send", s.copyChat, false);
         checkRow(d, w, "Copy commands", "Run every command you run, except login commands", s.copyCommands, false);
         Doc.Line lastRow = targetRow(d, w);
@@ -691,13 +699,8 @@ public final class BotSettingsScreen extends HontunScreen {
     private void console(Doc d, int w, int rows) {
         List<Squad.Line> all = Squad.console();
         int scope = consoleBot;
-        List<Squad.Line> lines;
-        if (scope > 0) {
-            lines = new ArrayList<>();
-            for (Squad.Line e : all) if (e.bot() == scope) lines.add(e);
-        } else {
-            lines = all;
-        }
+        List<Squad.Line> lines = new ArrayList<>();
+        for (Squad.Line e : all) if (scope > 0 ? e.about(scope) : !e.shared()) lines.add(e);
         boolean wrap = scope > 0;
         int in = w - 20, top = 8, body = top + 10 + 6;
         boolean paged = !wrap && consoleAll && lines.size() > rows;
@@ -732,14 +735,16 @@ public final class BotSettingsScreen extends HontunScreen {
         }
         if (iconCol > 0) iconCol += Paint.term() ? 6 : 5;
 
+        List<Doc.Line> rowsOut = new ArrayList<>();
+        if (!wrap) for (int i = hidden; i < lines.size(); i++) consoleLines(lines.get(i), in, iconCol, idCol, rowsOut);
         int h;
         if (lines.isEmpty()) {
             h = body + STEP_H + 6;
         } else if (wrap) {
             h = body + 2;
-            for (Squad.Line e : lines) h += STEP_H + wrapH(e.text(), in - iconCol) + 4;
+            for (Squad.Line e : lines) h += logH(e, in, iconCol);
         } else {
-            h = body + Math.max(show, paged ? show : rows) * STEP_H + 6;
+            h = body + Math.max(rowsOut.size(), paged ? rowsOut.size() : rows) * STEP_H + 6;
         }
         Doc.Box card = new Doc.Box(h);
         card.style = Doc.PANEL;
@@ -754,24 +759,40 @@ public final class BotSettingsScreen extends HontunScreen {
                 int icon = markIcon(e.mark());
                 Doc.Line hdr = new Doc.Line(STEP_H);
                 if (Paint.iconW(icon) > 0) hdr.icon(0, icon, col[0]);
-                String at = CLOCK.format(Instant.ofEpochMilli(e.at()).atZone(ZoneId.systemDefault()));
-                hdr.text(in - Paint.w(Paint.c(at)), at, Paint.dim());
+                if (e.shared()) hdr.text(iconCol, "You got this too", Paint.dim());
+                String at = clock(e);
+                int tw = Paint.w(Paint.c(at));
+                hdr.text(in - tw, at, Paint.dim());
                 card.put(hdr, 10, y, in);
-                y += STEP_H;
-                card.put(new Doc.Para(Paint.c(e.text()), col[1], iconCol), 10, y, in);
-                y += wrapH(e.text(), in - iconCol) + 4;
+                Doc.Para said = new Doc.Para(shown(e), col[1], iconCol);
+                said.top = e.shared() ? 1 : 2;
+                card.put(said, 10, e.shared() ? y + STEP_H : y, e.shared() ? in : in - tw - 8);
+                y += logH(e, in, iconCol);
             }
         } else {
-            for (int i = hidden; i < lines.size(); i++) {
-                card.put(consoleLine(lines.get(i), in, iconCol, idCol), 10, y, in);
+            for (Doc.Line l : rowsOut) {
+                card.put(l, 10, y, in);
                 y += STEP_H;
             }
         }
         d.add(card);
     }
 
-    private static int wrapH(String text, int width) {
-        return Math.max(10, Paint.font().split(Paint.c(text), Math.max(40, width)).size() * 10 + 2);
+    private static Component shown(Squad.Line e) {
+        return e.rich() == null ? Paint.c(e.text()) : Paint.c(e.rich());
+    }
+
+    private static String clock(Squad.Line e) {
+        return CLOCK.format(Instant.ofEpochMilli(e.at()).atZone(ZoneId.systemDefault()));
+    }
+
+    private static int logH(Squad.Line e, int in, int iconCol) {
+        int width = in - iconCol;
+        return e.shared() ? STEP_H + wrapH(shown(e), width) + 4 : wrapH(shown(e), width - Paint.w(Paint.c(clock(e))) - 8) + 5;
+    }
+
+    private static int wrapH(Component text, int width) {
+        return Math.max(10, Paint.font().split(text, Math.max(40, width)).size() * 10 + 2);
     }
 
     private void showConsole(boolean all) {
@@ -819,6 +840,8 @@ public final class BotSettingsScreen extends HontunScreen {
             case CHAT -> Paint.CHANNELS;
             case WARN -> Paint.WARN;
             case LEFT -> Paint.MINUS;
+            case GOT -> Paint.BELL;
+            case MENU -> Paint.EXPAND;
         };
         return Paint.iconW(icon) > 0 ? icon : Paint.DOT;
     }
@@ -830,11 +853,13 @@ public final class BotSettingsScreen extends HontunScreen {
             case WAIT, CHAT -> new int[]{Paint.acc(), Paint.text()};
             case WARN -> new int[]{Paint.yellow(), Paint.sub()};
             case LEFT -> new int[]{Paint.dim(), Paint.dim()};
+            case GOT -> new int[]{Paint.sub(), Paint.text()};
+            case MENU -> new int[]{Paint.acc(), Paint.text()};
             default -> new int[]{Paint.sub(), Paint.sub()};
         };
     }
 
-    private static Doc.Line consoleLine(Squad.Line e, int in, int iconCol, int idCol) {
+    private static void consoleLines(Squad.Line e, int in, int iconCol, int idCol, List<Doc.Line> out) {
         int[] c = lineColors(e.mark());
         int color = c[0], text = c[1];
         Doc.Line l = new Doc.Line(STEP_H);
@@ -842,10 +867,33 @@ public final class BotSettingsScreen extends HontunScreen {
         if (Paint.iconW(icon) > 0) l.icon(0, icon, color);
         if (e.bot() > 0) l.text(iconCol, "#" + e.bot(), Paint.dim());
         String at = CLOCK.format(Instant.ofEpochMilli(e.at()).atZone(ZoneId.systemDefault()));
-        int tw = Paint.w(Paint.c(at)), x = iconCol + idCol;
-        l.add(new Doc.Span(x, Paint.c(e.text()), text, Doc.TEXT).max(Math.max(20, in - x - tw - 8)));
+        int tw = Paint.w(Paint.c(at)), x = iconCol + idCol, room = Math.max(20, in - x - tw - 8);
         l.text(in - tw, at, Paint.dim());
-        return l;
+        List<FormattedCharSequence> parts = e.mark() == Squad.Mark.FAIL ? Paint.font().split(Paint.c(e.text()), room) : List.of();
+        if (parts.size() <= 1) {
+            l.add(new Doc.Span(x, shown(e), text, Doc.TEXT).max(room));
+            out.add(l);
+            return;
+        }
+        int n = Math.min(parts.size(), KICK_ROWS);
+        List<Component> tip = parts.size() > n ? List.of(Component.literal(e.text())) : null;
+        for (int i = 0; i < n; i++) {
+            Doc.Line row = i == 0 ? l : new Doc.Line(STEP_H);
+            String part = plain(parts.get(i));
+            if (i == n - 1 && parts.size() > n) part += " \u2026";
+            row.add(new Doc.Span(x, Paint.c(part), text, Doc.TEXT).max(room));
+            if (tip != null) row.tip(tip);
+            out.add(row);
+        }
+    }
+
+    private static String plain(FormattedCharSequence seq) {
+        StringBuilder b = new StringBuilder();
+        seq.accept((idx, st, cp) -> {
+            b.appendCodePoint(cp);
+            return true;
+        });
+        return b.toString().strip();
     }
 
     private void sendDraft(boolean onlyPicked, boolean button) {
@@ -934,6 +982,7 @@ public final class BotSettingsScreen extends HontunScreen {
         l.check(cx, "afk:" + bot, afk, false, () -> toggleAfk(bot, !afk));
         l.link(lx, "Leave", () -> leaveBot(bot));
         l.act = () -> togglePick(bot);
+        botRows.put(l, new int[]{bot, gx - 7});
         d.add(l);
         return l;
     }
@@ -1039,12 +1088,20 @@ public final class BotSettingsScreen extends HontunScreen {
         commitLive(false);
         Map<String, Doc.Field> want = new HashMap<>();
         for (Doc.Field f : doc.fields) want.put(f.id(), f);
+        String refocus = null;
+        int caret = 0;
         for (Iterator<Map.Entry<String, HontunTextBox>> it = boxes.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, HontunTextBox> e = it.next();
             Doc.Field f = want.get(e.getKey());
             HontunTextBox b = e.getValue();
             if (f == null || b.boxW() != f.w() || b.boxH() != f.h()) {
-                if (getFocused() == b) setFocused(null);
+                if (getFocused() == b) {
+                    if (f != null) {
+                        refocus = e.getKey();
+                        caret = b.getCursorPosition();
+                    }
+                    setFocused(null);
+                }
                 if (b == liveBox) commitLive(true);
                 removeWidget(b);
                 it.remove();
@@ -1076,7 +1133,12 @@ public final class BotSettingsScreen extends HontunScreen {
             }
             b.active = !off;
             b.setEditable(!off);
-            if (off && getFocused() == b) setFocused(null);
+            if (off && getFocused() == b) {
+                setFocused(null);
+            } else if (!off && f.id().equals(refocus)) {
+                setFocused(b);
+                b.moveCursorTo(caret, false);
+            }
         }
     }
 
@@ -1296,7 +1358,10 @@ public final class BotSettingsScreen extends HontunScreen {
         if (inDoc(mx, my) && dragKey == null) {
             Doc.Line l = doc.lineAt(vx, vy - (int) scroll, mx, my);
             Doc.Tip tip = null;
-            if (l != null) {
+            int[] bot = l == null ? null : botRows.get(l);
+            if (bot != null && mx < vx + l.x + bot[1]) {
+                BotCard.hover(g, bot[0], mx, my, width - 4, height - 4);
+            } else if (l != null) {
                 for (Doc.Span s : l.spans) {
                     if (Doc.control(s.kind)) continue;
                     Doc.Tip t = s.tooltip();
@@ -1322,6 +1387,13 @@ public final class BotSettingsScreen extends HontunScreen {
                 setSection(Section.values()[n[0]]);
                 return true;
             }
+        }
+        if (onScrollbar(mx, my)) {
+            int th = thumbH(), tt = thumbTop();
+            if (my < tt || my >= tt + th) setScrollFromThumb((int) my - th / 2, th);
+            draggingBar = true;
+            dragOffset = my - thumbTop();
+            return true;
         }
         if (!inDoc(mx, my)) return false;
         int oy = vy - (int) scroll, ix = (int) mx, iy = (int) my;
@@ -1369,8 +1441,34 @@ public final class BotSettingsScreen extends HontunScreen {
         dragSlide.accept(Math.max(0, Math.min(1, f)));
     }
 
+    private boolean onScrollbar(double mx, double my) {
+        if (vh <= 0 || doc.height <= vh) return false;
+        int sx = HontunTheme.smog() ? vx + vw - 7 : vx + vw + (Paint.pad() - Paint.scrollbarW()) / 2;
+        return mx >= sx - 3 && mx < sx + Paint.scrollbarW() + 3 && my >= vy && my < vy + vh;
+    }
+
+    private int thumbH() {
+        if (doc.height <= 0) return vh;
+        return Math.min(vh, Math.max(32, vh * vh / doc.height));
+    }
+
+    private int thumbTop() {
+        if (doc.height <= vh) return vy;
+        return vy + (int) ((vh - thumbH()) * (scroll / (doc.height - vh)));
+    }
+
+    private void setScrollFromThumb(int tt, int th) {
+        int range = vh - th;
+        scroll = range <= 0 ? 0 : (Math.max(vy, Math.min(tt, vy + range)) - vy) / (double) range * (doc.height - vh);
+        clampScroll();
+    }
+
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+        if (draggingBar) {
+            setScrollFromThumb((int) (e.y() - dragOffset), thumbH());
+            return true;
+        }
         if (dragKey != null) {
             slide(e.x());
             return true;
@@ -1381,6 +1479,10 @@ public final class BotSettingsScreen extends HontunScreen {
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
         Doc.pressKey = null;
+        if (draggingBar) {
+            draggingBar = false;
+            return true;
+        }
         if (dragKey != null) {
             dragKey = null;
             dragSlide = null;

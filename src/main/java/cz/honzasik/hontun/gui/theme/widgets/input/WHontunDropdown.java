@@ -80,7 +80,7 @@ public class WHontunDropdown<T> extends WDropdown<T> implements HontunWidget {
 
     @Override
     protected void onRender(GuiRenderer renderer, double mouseX, double mouseY, double delta) {
-        double hoverProgress = hoverAnimation.getProgress();
+        double hoverProgress = hoverAnimation.rawProgress();
 
         if (mouseOver && hoverProgress == 0)
             hoverAnimation.start();

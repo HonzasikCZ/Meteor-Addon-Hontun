@@ -16,14 +16,16 @@ public final class HontunRound {
         int r = Math.max(0, Math.min(radius, Math.min(w, h) / 2));
         if (r == 0) { g.fill(x, y, x + w, y + h, argb); return; }
 
-        g.fill(x + r, y, x + w - r, y + h, argb);
-        g.fill(x, y + r, x + r, y + h - r, argb);
-        g.fill(x + w - r, y + r, x + w, y + h - r, argb);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x + r, y, x + w - r, y + h, argb);
+        b.fill(x, y + r, x + r, y + h - r, argb);
+        b.fill(x + w - r, y + r, x + w, y + h - r, argb);
 
-        aaCorner(g, x + r,     y + r,     r, argb, -1, -1);
-        aaCorner(g, x + w - r, y + r,     r, argb, +1, -1);
-        aaCorner(g, x + r,     y + h - r, r, argb, -1, +1);
-        aaCorner(g, x + w - r, y + h - r, r, argb, +1, +1);
+        aaCorner(b, x + r,     y + r,     r, argb, -1, -1);
+        aaCorner(b, x + w - r, y + r,     r, argb, +1, -1);
+        aaCorner(b, x + r,     y + h - r, r, argb, -1, +1);
+        aaCorner(b, x + w - r, y + h - r, r, argb, +1, +1);
+        b.flush();
     }
 
     public static boolean smoothDots() {
@@ -58,6 +60,7 @@ public final class HontunRound {
         int baseA = (argb >>> 24) & 0xFF, rgb = argb & 0xFFFFFF;
         if (baseA == 0) return;
         if (cz.honzasik.hontun.gui.render.RoundedGui.capsule(g, x0, y0, x1, y1, th, argb)) return;
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         int minX = (int) Math.floor(Math.min(x0, x1) - th - 1);
         int maxX = (int) Math.ceil(Math.max(x0, x1) + th + 1);
         int minY = (int) Math.floor(Math.min(y0, y1) - th - 1);
@@ -74,15 +77,17 @@ public final class HontunRound {
                 float cov = Math.max(0f, Math.min(1f, th + 0.5f - d));
                 if (cov <= 0.02f) continue;
                 int a = Math.round(baseA * cov);
-                if (a > 0) g.fill(px, py, px + 1, py + 1, (a << 24) | rgb);
+                if (a > 0) b.fill(px, py, px + 1, py + 1, (a << 24) | rgb);
             }
         }
+        b.flush();
     }
 
     public static void ring(GuiGraphicsExtractor g, float cx, float cy, float radius, float th, int argb) {
         int baseA = (argb >>> 24) & 0xFF, rgb = argb & 0xFFFFFF;
         if (baseA == 0) return;
         if (cz.honzasik.hontun.gui.render.RoundedGui.ring(g, cx, cy, radius, th * 2f, argb)) return;
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         int minX = (int) Math.floor(cx - radius - th - 1);
         int maxX = (int) Math.ceil(cx + radius + th + 1);
         int minY = (int) Math.floor(cy - radius - th - 1);
@@ -94,12 +99,13 @@ public final class HontunRound {
                 float cov = Math.max(0f, Math.min(1f, th + 0.5f - Math.abs(d - radius)));
                 if (cov <= 0.02f) continue;
                 int a = Math.round(baseA * cov);
-                if (a > 0) g.fill(px, py, px + 1, py + 1, (a << 24) | rgb);
+                if (a > 0) b.fill(px, py, px + 1, py + 1, (a << 24) | rgb);
             }
         }
+        b.flush();
     }
 
-    private static void aaCorner(GuiGraphicsExtractor g, int cx, int cy, int r, int argb, int sx, int sy) {
+    private static void aaCorner(HontunShapes.Fill g, int cx, int cy, int r, int argb, int sx, int sy) {
         int baseA = (argb >>> 24) & 0xFF;
         int rgb = argb & 0xFFFFFF;
         if (baseA == 0 || r <= 0) return;

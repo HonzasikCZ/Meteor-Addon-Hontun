@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 public final class HontunSkins {
     private static final long[] BACKOFF = {15_000L, 60_000L, 300_000L, 900_000L};
     private static final Map<String, Slot> SLOTS = new ConcurrentHashMap<>();
+    private static final Map<String, UUID> OFFLINE = new ConcurrentHashMap<>();
 
     private HontunSkins() {
     }
@@ -40,7 +41,7 @@ public final class HontunSkins {
         GameProfile p = s.profile;
         if (p == null) {
             load(s, n, real);
-            return DefaultPlayerSkin.get(real != null ? real : UUIDUtil.createOfflinePlayerUUID(n));
+            return DefaultPlayerSkin.get(real != null ? real : offline(n));
         }
         SkinManager sm = Minecraft.getInstance().getSkinManager();
         if (s.lookup == null || s.owner != sm) {
@@ -65,7 +66,11 @@ public final class HontunSkins {
 
     private static boolean premium(String name, UUID id) {
         if (id == null || (id.getMostSignificantBits() | id.getLeastSignificantBits()) == 0L) return false;
-        return !id.equals(UUIDUtil.createOfflinePlayerUUID(name));
+        return id.version() != 3 || !id.equals(offline(name));
+    }
+
+    private static UUID offline(String name) {
+        return OFFLINE.computeIfAbsent(name, UUIDUtil::createOfflinePlayerUUID);
     }
 
     private static void load(Slot s, String name, UUID id) {

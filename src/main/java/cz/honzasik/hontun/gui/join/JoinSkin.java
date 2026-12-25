@@ -74,26 +74,30 @@ public abstract class JoinSkin {
         int cell = pitch - gap;
         int gw = d * pitch - gap;
         int gx = Math.round(cx - gw / 2f), gy = Math.round(top + 4f);
-        g.fill(gx - 4, gy - 4, gx + gw + 4, gy + gw + 4, frame);
-        HontunCards.border(g, gx - 4, gy - 4, gw + 8, gw + 8, border);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(gx - 4, gy - 4, gx + gw + 4, gy + gw + 4, frame);
+        HontunCards.border(b, gx - 4, gy - 4, gw + 8, gw + 8, border);
         for (int x = 0; x < d; x++) {
             for (int z = 0; z < d; z++) {
                 int col = cellColor(view.get(x, z), empty, lo, hi, full);
                 int x0 = gx + x * pitch, y0 = gy + z * pitch;
-                g.fill(x0, y0, x0 + cell, y0 + cell, col);
+                b.fill(x0, y0, x0 + cell, y0 + cell, col);
             }
         }
+        b.flush();
         return gw + 8f;
     }
 
     static void pixelCheck(GuiGraphicsExtractor g, int x, int y, int n, int argb) {
         int u = Math.max(1, n / 7);
         int bx = x + (n - 5 * u) / 2, by = y + (n - 4 * u) / 2;
-        g.fill(bx, by + 2 * u, bx + u, by + 3 * u, argb);
-        g.fill(bx + u, by + 3 * u, bx + 2 * u, by + 4 * u, argb);
-        g.fill(bx + 2 * u, by + 2 * u, bx + 3 * u, by + 3 * u, argb);
-        g.fill(bx + 3 * u, by + u, bx + 4 * u, by + 2 * u, argb);
-        g.fill(bx + 4 * u, by, bx + 5 * u, by + u, argb);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(bx, by + 2 * u, bx + u, by + 3 * u, argb);
+        b.fill(bx + u, by + 3 * u, bx + 2 * u, by + 4 * u, argb);
+        b.fill(bx + 2 * u, by + 2 * u, bx + 3 * u, by + 3 * u, argb);
+        b.fill(bx + 3 * u, by + u, bx + 4 * u, by + 2 * u, argb);
+        b.fill(bx + 4 * u, by, bx + 5 * u, by + u, argb);
+        b.flush();
     }
 
     static void runner(GuiGraphicsExtractor g, JoinState s, int x, int y, int n, int argb, boolean clip) {
@@ -322,9 +326,11 @@ public abstract class JoinSkin {
         @Override
         public void panel(GuiGraphicsExtractor g, float x, float y, float w, float h, int tier) {
             int ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
-            HontunShapes.glow(g, ix, iy, iw, ih, 6, HontunTheme.accent(), 2, 0x50);
-            HontunShapes.fillClipped(g, ix, iy, iw, ih, 6, 6, HontunTheme.argb(0xF4, HontunTheme.surface0()));
-            HontunShapes.outlineClipped(g, ix, iy, iw, ih, 6, 6, HontunTheme.argb(0xFF, HontunTheme.accentLo()));
+            HontunShapes.Batch b = new HontunShapes.Batch(g);
+            HontunShapes.glow(b, ix, iy, iw, ih, 6, HontunTheme.accent(), 2, 0x50);
+            HontunShapes.fillClipped(b, ix, iy, iw, ih, 6, 6, HontunTheme.argb(0xF4, HontunTheme.surface0()));
+            HontunShapes.outlineClipped(b, ix, iy, iw, ih, 6, 6, HontunTheme.argb(0xFF, HontunTheme.accentLo()));
+            b.flush();
         }
 
         @Override
@@ -337,8 +343,8 @@ public abstract class JoinSkin {
         @Override
         public void highlight(GuiGraphicsExtractor g, float x, float y, float w, float h, float a) {
             int ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
-            HontunShapes.fillClipped(g, ix, iy, iw, ih, 3, 3, HontunTheme.argb(Math.round(0x26 * a), HontunTheme.accent()));
-            HontunShapes.outlineClipped(g, ix, iy, iw, ih, 3, 3, HontunTheme.argb(Math.round(0x90 * a), HontunTheme.accent()));
+            HontunShapes.boxClipped(g, ix, iy, iw, ih, 3, 3, HontunTheme.argb(Math.round(0x26 * a), HontunTheme.accent()),
+                    HontunTheme.argb(Math.round(0x90 * a), HontunTheme.accent()));
         }
 
         @Override
@@ -497,11 +503,7 @@ public abstract class JoinSkin {
         public void panel(GuiGraphicsExtractor g, float x, float y, float w, float h, int tier) {
             int ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
             g.fill(ix + 2, iy + 2, ix + iw + 2, iy + ih + 2, 0x70000000);
-            g.fill(ix, iy, ix + iw, iy + ih, HontunTheme.argb(0xF2, HontunTheme.base()));
-            g.fill(ix, iy, ix + iw, iy + 1, HontunTheme.argb(0xCC, HontunTheme.accent()));
-            g.fill(ix, iy + ih - 1, ix + iw, iy + ih, HontunTheme.argb(0xCC, HontunTheme.accent()));
-            g.fill(ix, iy + 1, ix + 1, iy + ih - 1, HontunTheme.argb(0xCC, HontunTheme.accent()));
-            g.fill(ix + iw - 1, iy + 1, ix + iw, iy + ih - 1, HontunTheme.argb(0xCC, HontunTheme.accent()));
+            HontunCards.framed(g, ix, iy, iw, ih, HontunTheme.argb(0xF2, HontunTheme.base()), HontunTheme.argb(0xCC, HontunTheme.accent()));
         }
 
         @Override
@@ -543,19 +545,19 @@ public abstract class JoinSkin {
                 g.fill(x, y, x + n, y + n, HontunTheme.argb(Math.round(255 * e), acc));
                 pixelCheck(g, x, y, n, HontunTheme.argb(Math.round(255 * e), 0x000000));
             } else if (s.active(i)) {
-                g.fill(x, y, x + n, y + 1, HontunTheme.argb(Math.round(0x70 * e), acc));
-                g.fill(x, y + n - 1, x + n, y + n, HontunTheme.argb(Math.round(0x70 * e), acc));
-                g.fill(x, y + 1, x + 1, y + n - 1, HontunTheme.argb(Math.round(0x70 * e), acc));
-                g.fill(x + n - 1, y + 1, x + n, y + n - 1, HontunTheme.argb(Math.round(0x70 * e), acc));
+                HontunCards.framed(g, x, y, n, n, 0, HontunTheme.argb(Math.round(0x70 * e), acc));
                 runner(g, s, x, y, n, HontunTheme.argb(Math.round(255 * e), 0xFFFFFF), false);
                 int in = Math.max(1, n - 6);
                 g.fill(x + 3, y + 3, x + 3 + in, y + 3 + in, HontunTheme.argb(Math.round(255 * (0.35f + 0.65f * pulse(s.t, 1.2)) * e), acc));
             } else {
-                HontunCards.border(g, x, y, n, n, HontunTheme.argb(Math.round(0xC0 * e), HontunTheme.overlay1()));
-                g.fill(x, y, x + 1, y + 1, HontunTheme.argb(Math.round(0xC0 * e), HontunTheme.overlay1()));
-                g.fill(x + n - 1, y, x + n, y + 1, HontunTheme.argb(Math.round(0xC0 * e), HontunTheme.overlay1()));
-                g.fill(x, y + n - 1, x + 1, y + n, HontunTheme.argb(Math.round(0xC0 * e), HontunTheme.overlay1()));
-                g.fill(x + n - 1, y + n - 1, x + n, y + n, HontunTheme.argb(Math.round(0xC0 * e), HontunTheme.overlay1()));
+                int c = HontunTheme.argb(Math.round(0xC0 * e), HontunTheme.overlay1());
+                HontunShapes.Batch b = new HontunShapes.Batch(g);
+                HontunCards.border(b, x, y, n, n, c);
+                b.fill(x, y, x + 1, y + 1, c);
+                b.fill(x + n - 1, y, x + n, y + 1, c);
+                b.fill(x, y + n - 1, x + 1, y + n, c);
+                b.fill(x + n - 1, y + n - 1, x + n, y + n, c);
+                b.flush();
             }
         }
 

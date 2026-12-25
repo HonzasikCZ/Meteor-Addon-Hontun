@@ -3,14 +3,11 @@ package cz.honzasik.hontun.utils;
 import cz.honzasik.hontun.gui.widget.HontunRound;
 import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
-import cz.honzasik.hontun.mixin.client.multiplayer.JoinMultiplayerScreenAccessor;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.FaviconTexture;
-import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.gui.screens.multiplayer.ServerSelectionList;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -59,11 +56,13 @@ public final class HontunServerCard {
             return;
         }
 
-        if (hovered) HontunShapes.glow(g, x, y, w, h, CUT, HontunTheme.accent(), 2, 0x50);
-        HontunShapes.fillClipped(g, x, y, w, h, CUT, CUT,
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        if (hovered) HontunShapes.glow(b, x, y, w, h, CUT, HontunTheme.accent(), 2, 0x50);
+        HontunShapes.fillClipped(b, x, y, w, h, CUT, CUT,
                 HontunTheme.argb(hovered ? 0xE8 : 0xC0, hovered ? HontunTheme.surface1() : HontunTheme.surface0()));
-        HontunShapes.outlineClipped(g, x, y, w, h, CUT, CUT,
+        HontunShapes.outlineClipped(b, x, y, w, h, CUT, CUT,
                 HontunTheme.argb(hovered ? 0xE0 : 0x60, hovered ? HontunTheme.accentLo() : HontunTheme.overlay0()));
+        b.flush();
     }
 
     public static void foreground(GuiGraphicsExtractor g, ServerSelectionList.OnlineServerEntry e,
@@ -76,9 +75,16 @@ public final class HontunServerCard {
                                   ServerData data, FaviconTexture icon, Identifier statusIcon,
                                   int index, int serverCount, boolean hovered, boolean selected,
                                   int mouseX, int mouseY) {
+        foreground(g, e, data, icon, statusIcon, index, serverCount, hovered, selected, mouseX, mouseY, 2);
+    }
+
+    public static void foreground(GuiGraphicsExtractor g, ServerSelectionList.OnlineServerEntry e,
+                                  ServerData data, FaviconTexture icon, Identifier statusIcon,
+                                  int index, int serverCount, boolean hovered, boolean selected,
+                                  int mouseX, int mouseY, int motdLines) {
         int contentX = e.getContentX(), contentY = e.getContentY();
-        if (HontunTheme.terminal()) terminalContent(g, data, icon.textureLocation(), statusIcon, contentX, contentY, e.getContentRight(), selected);
-        else content(g, data, icon.textureLocation(), statusIcon, contentX, contentY, e.getContentRight());
+        if (HontunTheme.terminal()) terminalContent(g, data, icon.textureLocation(), statusIcon, contentX, contentY, e.getContentRight(), selected, motdLines);
+        else content(g, data, icon.textureLocation(), statusIcon, contentX, contentY, e.getContentRight(), motdLines);
         if (hovered) {
             arrows(g, contentX, contentY, index, serverCount, mouseX, mouseY);
         }
@@ -86,6 +92,11 @@ public final class HontunServerCard {
 
     public static void content(GuiGraphicsExtractor g, ServerData data, Identifier icon, Identifier statusIcon,
                                int contentX, int contentY, int contentRight) {
+        content(g, data, icon, statusIcon, contentX, contentY, contentRight, 2);
+    }
+
+    private static void content(GuiGraphicsExtractor g, ServerData data, Identifier icon, Identifier statusIcon,
+                                int contentX, int contentY, int contentRight, int motdLines) {
         Font f = Minecraft.getInstance().font;
 
         g.fill(contentX + 33, contentY, contentX + 34, contentY + 32,
@@ -124,7 +135,7 @@ public final class HontunServerCard {
             int motdW = Math.max(40, contentRight - 12 - tx);
             List<FormattedCharSequence> lines = f.split(f.substrByWidth(data.motd, motdW * 3), motdW);
             int motdColor = HontunTheme.argb(0xFF, HontunTheme.textDim());
-            for (int i = 0; i < Math.min(lines.size(), 2); i++) {
+            for (int i = 0; i < Math.min(lines.size(), motdLines); i++) {
                 g.text(f, lines.get(i), tx, contentY + 12 + f.lineHeight * i, motdColor, false);
             }
         }
@@ -134,6 +145,11 @@ public final class HontunServerCard {
 
     public static void terminalContent(GuiGraphicsExtractor g, ServerData data, Identifier icon, Identifier statusIcon,
                                        int contentX, int contentY, int contentRight, boolean selected) {
+        terminalContent(g, data, icon, statusIcon, contentX, contentY, contentRight, selected, 2);
+    }
+
+    private static void terminalContent(GuiGraphicsExtractor g, ServerData data, Identifier icon, Identifier statusIcon,
+                                        int contentX, int contentY, int contentRight, boolean selected, int motdLines) {
         Font f = Minecraft.getInstance().font;
 
         g.blit(RenderPipelines.GUI_TEXTURED, icon, contentX, contentY, 0.0f, 0.0f,
@@ -165,7 +181,7 @@ public final class HontunServerCard {
             int motdW = Math.max(40, contentRight - 12 - tx);
             List<FormattedCharSequence> lines = f.split(f.substrByWidth(data.motd, motdW * 3), motdW);
             int motdColor = TerminalWidgets.dim();
-            for (int i = 0; i < Math.min(lines.size(), 2); i++) {
+            for (int i = 0; i < Math.min(lines.size(), motdLines); i++) {
                 g.text(f, lines.get(i), tx, contentY + 12 + f.lineHeight * i, motdColor, false);
             }
         }
@@ -180,22 +196,24 @@ public final class HontunServerCard {
 
         if (HontunTheme.smog()) return;
 
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         if (HontunTheme.modern2()) {
-            HontunShapes.glow(g, x, y, w, h, CUT, HontunTheme.accentHi(), 3, 0x90);
-            HontunShapes.outlineClipped(g, x, y, w, h, CUT, CUT, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+            HontunShapes.glow(b, x, y, w, h, CUT, HontunTheme.accentHi(), 3, 0x90);
+            HontunShapes.outlineClipped(b, x, y, w, h, CUT, CUT, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
         } else if (HontunTheme.modern1()) {
             int c = HontunTheme.argb(0xFF, HontunTheme.accent());
-            g.fill(x, y, x + w, y + 1, c);
-            g.fill(x, y + h - 1, x + w, y + h, c);
-            g.fill(x, y, x + 3, y + h, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+            b.fill(x, y, x + w, y + 1, c);
+            b.fill(x, y + h - 1, x + w, y + h, c);
+            b.fill(x, y, x + 3, y + h, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
         } else {
             int rgb = HontunTheme.vanilla() ? 0xFFFFFF : HontunTheme.accent();
             int c = HontunTheme.argb(0xFF, rgb);
-            g.fill(x, y, x + w, y + 1, c);
-            g.fill(x, y + h - 1, x + w, y + h, c);
-            g.fill(x, y, x + 1, y + h, c);
-            g.fill(x + w - 1, y, x + w, y + h, c);
+            b.fill(x, y, x + w, y + 1, c);
+            b.fill(x, y + h - 1, x + w, y + h, c);
+            b.fill(x, y, x + 1, y + h, c);
+            b.fill(x + w - 1, y, x + w, y + h, c);
         }
+        b.flush();
     }
 
     public static void arrows(GuiGraphicsExtractor g, int contentX, int contentY, int index, int count,
@@ -207,9 +225,10 @@ public final class HontunServerCard {
         boolean upH = upZone && relX >= 0 && relX < 16 && relY >= 0 && relY < 16;
         boolean downH = downZone && relX >= 0 && relX < 16 && relY >= 16 && relY < 32;
 
-        zone(g, contentX + 16, contentY, 16, 32, joinH);
-        if (upZone) zone(g, contentX, contentY, 16, 16, upH);
-        if (downZone) zone(g, contentX, contentY + 16, 16, 16, downH);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        zone(g, b, contentX + 16, contentY, 16, 32, joinH);
+        if (upZone) zone(g, b, contentX, contentY, 16, 16, upH);
+        if (downZone) zone(g, b, contentX, contentY + 16, 16, 16, downH);
 
         if (HontunTheme.terminal()) {
             Font f = Minecraft.getInstance().font;
@@ -224,9 +243,10 @@ public final class HontunServerCard {
             if (downZone) smogChevron(g, contentX, contentY + 16, 16, 16, 'v', downH);
             return;
         }
-        arrowRight(g, contentX + 19, contentY + 16, 6, HontunTheme.argb(0xFF, joinH ? HontunTheme.accentHi() : HontunTheme.accent()));
-        if (upZone) arrowUp(g, contentX + 8, contentY + 5, 4, HontunTheme.argb(0xFF, upH ? HontunTheme.accentHi() : HontunTheme.accent()));
-        if (downZone) arrowDown(g, contentX + 8, contentY + 24, 4, HontunTheme.argb(0xFF, downH ? HontunTheme.accentHi() : HontunTheme.accent()));
+        arrowRight(b, contentX + 19, contentY + 16, 6, HontunTheme.argb(0xFF, joinH ? HontunTheme.accentHi() : HontunTheme.accent()));
+        if (upZone) arrowUp(b, contentX + 8, contentY + 5, 4, HontunTheme.argb(0xFF, upH ? HontunTheme.accentHi() : HontunTheme.accent()));
+        if (downZone) arrowDown(b, contentX + 8, contentY + 24, 4, HontunTheme.argb(0xFF, downH ? HontunTheme.accentHi() : HontunTheme.accent()));
+        b.flush();
     }
 
     private static void smogChevron(GuiGraphicsExtractor g, int zx, int zy, int zw, int zh,
@@ -251,7 +271,7 @@ public final class HontunServerCard {
                 hovered ? TerminalWidgets.head() : TerminalWidgets.acc());
     }
 
-    private static void zone(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean hovered) {
+    private static void zone(GuiGraphicsExtractor g, HontunShapes.Fill b, int x, int y, int w, int h, boolean hovered) {
         if (HontunTheme.terminal()) {
             TerminalWidgets.Px p = new TerminalWidgets.Px();
             p.rect(x, y, w, h, TerminalWidgets.a(0xC8, TerminalWidgets.bg()));
@@ -265,38 +285,38 @@ public final class HontunServerCard {
         }
         if (HontunTheme.modern2()) {
             int cut = 2;
-            HontunShapes.fillClipped(g, x, y, w, h, cut, cut,
+            HontunShapes.fillClipped(b, x, y, w, h, cut, cut,
                     HontunTheme.argb(hovered ? 0xE8 : 0xB8, hovered ? HontunTheme.surface1() : HontunTheme.crust()));
-            if (hovered) HontunShapes.outlineClipped(g, x, y, w, h, cut, cut, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
+            if (hovered) HontunShapes.outlineClipped(b, x, y, w, h, cut, cut, HontunTheme.argb(0xFF, HontunTheme.accentHi()));
         } else if (HontunTheme.modern1()) {
-            g.fill(x, y, x + w, y + h, HontunTheme.argb(hovered ? 0xE8 : 0xB8, hovered ? HontunTheme.surface1() : HontunTheme.crust()));
-            if (hovered) g.fill(x, y + h - 1, x + w, y + h, HontunTheme.argb(0xFF, HontunTheme.accent()));
+            b.fill(x, y, x + w, y + h, HontunTheme.argb(hovered ? 0xE8 : 0xB8, hovered ? HontunTheme.surface1() : HontunTheme.crust()));
+            if (hovered) b.fill(x, y + h - 1, x + w, y + h, HontunTheme.argb(0xFF, HontunTheme.accent()));
         } else {
-            g.fill(x, y, x + w, y + h, HontunTheme.argb(hovered ? 0xCC : 0x99, hovered ? HontunTheme.surface1() : HontunTheme.crust()));
+            b.fill(x, y, x + w, y + h, HontunTheme.argb(hovered ? 0xCC : 0x99, hovered ? HontunTheme.surface1() : HontunTheme.crust()));
             if (hovered) {
-                int b = HontunTheme.argb(0xFF, HontunTheme.accent());
-                g.fill(x, y, x + w, y + 1, b);
-                g.fill(x, y + h - 1, x + w, y + h, b);
-                g.fill(x, y, x + 1, y + h, b);
-                g.fill(x + w - 1, y, x + w, y + h, b);
+                int c = HontunTheme.argb(0xFF, HontunTheme.accent());
+                b.fill(x, y, x + w, y + 1, c);
+                b.fill(x, y + h - 1, x + w, y + h, c);
+                b.fill(x, y, x + 1, y + h, c);
+                b.fill(x + w - 1, y, x + w, y + h, c);
             }
         }
     }
 
-    private static void arrowRight(GuiGraphicsExtractor g, int cx, int cy, int size, int argb) {
+    private static void arrowRight(HontunShapes.Fill g, int cx, int cy, int size, int argb) {
         for (int i = 0; i < size; i++) {
             int half = size - 1 - i;
             g.fill(cx + i, cy - half, cx + i + 1, cy + half + 1, argb);
         }
     }
 
-    private static void arrowUp(GuiGraphicsExtractor g, int cx, int cy, int size, int argb) {
+    private static void arrowUp(HontunShapes.Fill g, int cx, int cy, int size, int argb) {
         for (int i = 0; i < size; i++) {
             g.fill(cx - i, cy + i, cx + i + 1, cy + i + 1, argb);
         }
     }
 
-    private static void arrowDown(GuiGraphicsExtractor g, int cx, int cy, int size, int argb) {
+    private static void arrowDown(HontunShapes.Fill g, int cx, int cy, int size, int argb) {
         for (int i = 0; i < size; i++) {
             int half = size - 1 - i;
             g.fill(cx - half, cy + i, cx + half + 1, cy + i + 1, argb);

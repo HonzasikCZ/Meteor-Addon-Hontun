@@ -16,7 +16,11 @@ public enum Target {
     VELOCITY("Velocity", false, false, false, false, true, false),
     CUSTOM("Custom", false, false, false, false, true, false),
     FANCY_NPCS("FancyNpcs", false, false, false, false, false, true),
-    CITIZENS("Citizens", false, false, false, false, false, true);
+    CITIZENS("Citizens", false, false, false, false, false, true),
+    PHOENIX_HOLOGRAMS("PhoenixHolograms", false, false, true, false, false, false),
+    PHOENIX_NPCS("PhoenixNPCs", false, false, false, false, false, true),
+    NEXO("Nexo", false, false, false, false, false, false),
+    ITEMSADDER("ItemsAdder", false, false, false, false, false, false);
 
     public final String label;
     public final boolean tab;
@@ -48,6 +52,10 @@ public enum Target {
             case "zmenu", "zm" -> ZMENU;
             case "fancynpcs", "fancynpc", "fnpc", "fn" -> FANCY_NPCS;
             case "citizens", "citizen", "cit" -> CITIZENS;
+            case "phoenixholograms", "phoenixhologram", "pholo", "ph" -> PHOENIX_HOLOGRAMS;
+            case "phoenixnpcs", "phoenixnpc", "pnpc", "pn" -> PHOENIX_NPCS;
+            case "nexo" -> NEXO;
+            case "itemsadder", "ia" -> ITEMSADDER;
             default -> null;
         };
     }
@@ -72,8 +80,10 @@ public enum Target {
             case MENU -> menus;
             case MOTD -> motd;
             case NPCS -> npcs;
+            case BOSSBAR -> this == TAB;
+            case PACK -> this == NEXO || this == ITEMSADDER;
         };
     }
 
-    public enum Kind { TAB, SCOREBOARD, HOLOGRAMS, MENU, MOTD, NPCS }
+    public enum Kind { TAB, SCOREBOARD, HOLOGRAMS, MENU, MOTD, NPCS, BOSSBAR, PACK }
 }

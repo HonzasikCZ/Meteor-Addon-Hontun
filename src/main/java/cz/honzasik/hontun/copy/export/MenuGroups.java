@@ -18,11 +18,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class MenuGroups {
-    record Group(String key, MenuItemInfo item, List<Integer> slots) {}
+    record Group(String key, MenuItemInfo item, List<Integer> slots, Map<String, String> links) {}
 
     static final String DYED_COLOR = id(DataComponents.DYED_COLOR);
     static final String ATTRIBUTE_MODIFIERS = id(DataComponents.ATTRIBUTE_MODIFIERS);
@@ -61,9 +62,49 @@ final class MenuGroups {
         for (Map.Entry<MenuItemInfo, List<Integer>> e : slots.entrySet()) {
             MenuItemInfo item = e.getKey();
             String raw = item.name() == null ? null : item.name().plain();
-            out.add(new Group(names.next(raw, item.path()), item, List.copyOf(e.getValue())));
+            for (Map.Entry<Map<String, String>, List<Integer>> part : linked(menu, e.getValue()).entrySet()) {
+                out.add(new Group(names.next(raw, item.path()), item, List.copyOf(part.getValue()), part.getKey()));
+            }
         }
         return out;
+    }
+
+    private static Map<Map<String, String>, List<Integer>> linked(MenuSnapshot menu, List<Integer> slots) {
+        Map<String, String> all = new TreeMap<>();
+        Map<Integer, Map<String, String>> each = new LinkedHashMap<>();
+        boolean clash = false;
+        for (int slot : slots) each.put(slot, new TreeMap<>());
+        for (MenuSnapshot.Link l : menu.links()) {
+            Map<String, String> own = each.get(l.slot());
+            if (own == null) continue;
+            own.put(l.click(), l.target());
+            String old = all.put(l.click(), l.target());
+            if (old != null && !old.equals(l.target())) clash = true;
+        }
+        if (!clash) return Map.of(all, slots);
+        Map<Map<String, String>, List<Integer>> out = new LinkedHashMap<>();
+        each.forEach((slot, links) -> out.computeIfAbsent(links, k -> new ArrayList<>()).add(slot));
+        return out;
+    }
+
+    static Map<String, String> targets(Map<String, String> links, Map<String, String> names) {
+        Map<String, String> out = new LinkedHashMap<>();
+        links.forEach((click, target) -> {
+            String name = names.get(target);
+            if (name != null) out.put(click, name);
+        });
+        return out;
+    }
+
+    static Map<String, String> names(List<MenuSnapshot> menus, List<String> files) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (int i = 0; i < menus.size(); i++) if (!menus.get(i).id().isEmpty()) out.put(menus.get(i).id(), files.get(i));
+        return out;
+    }
+
+    static boolean among(List<MenuSnapshot> focus, MenuSnapshot menu) {
+        for (MenuSnapshot m : focus) if (m == menu) return true;
+        return false;
     }
 
     static List<Object> slotList(List<Integer> slots) {

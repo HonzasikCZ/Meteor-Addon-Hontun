@@ -20,6 +20,7 @@ import cz.honzasik.hontun.utils.ResourcePackInfo;
 import cz.honzasik.hontun.utils.ScanTarget;
 import cz.honzasik.hontun.utils.ServerQuery;
 import cz.honzasik.hontun.utils.ServerSoftware;
+import cz.honzasik.hontun.utils.Session;
 import cz.honzasik.hontun.utils.VersionKeeper;
 import cz.honzasik.hontun.utils.WorldInfo;
 import net.minecraft.client.Minecraft;
@@ -79,7 +80,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
         }
     }
 
-    public record View(String address, String name, State state, long startedAt, long endedAt, List<Step> steps, String result) {
+    public record View(String address, String name, State state, long startedAt, long endedAt, List<Step> steps, String result, ScoutReason.Kind why) {
         public boolean running() {
             return state == State.RUNNING;
         }
@@ -102,7 +103,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
     private static final long HARD_MS = 300_000L;
     private static final long WAIT_MS = 1_500L;
     private static final int MAX_RECONNECTS = 3;
-    private static final long RECONNECT_DELAY_MS = 2_000L;
+    private static final long RECONNECT_DELAY_MS = 4_500L;
     private static final ClientboundCommandsPacket.NodeBuilder<Object> NODES = new ClientboundCommandsPacket.NodeBuilder<>() {
         @Override
         public ArgumentBuilder<Object, ?> createLiteral(String name) {
@@ -131,6 +132,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
     private final boolean scanPlugins, scanBypass, scanRoster, scanQuery;
     private final long maxTimeMs;
     private final int viewDistance;
+    private final boolean mine;
     private final long startedAt = System.currentTimeMillis();
     private final List<Step> steps = new ArrayList<>();
     private final Map<Object, String> holds = new IdentityHashMap<>();
@@ -163,11 +165,13 @@ public final class ScoutTask implements BotObserver, AuthHost {
     private int scanJoin;
     private long visitAt;
     private boolean visitStarted;
+    private Connection visitConn;
     private State state = State.RUNNING;
     private String result = "";
+    private ScoutReason.Kind why = ScoutReason.Kind.NONE;
     private long endedAt;
 
-    private ScoutTask(ServerData data, BotClient bot, BotSettings settings, int viewDistance) {
+    private ScoutTask(ServerData data, BotClient bot, BotSettings settings, int viewDistance, boolean mine) {
         this.data = data;
         this.address = LogModel.normalise(data.ip);
         this.bot = bot;
@@ -178,6 +182,13 @@ public final class ScoutTask implements BotObserver, AuthHost {
         this.scanQuery = settings.scanQuery.get();
         this.maxTimeMs = settings.maxTimeMs();
         this.viewDistance = viewDistance;
+        this.mine = mine;
+    }
+
+    private static BotClient client(BotSettings settings, String ip, int view, boolean mine) {
+        BotClient.Builder b = settings.options(ip);
+        if (mine) b.currentAccount();
+        return new BotClient(b.viewDistance(view).brand("quilt").build());
     }
 
     public static void hook(Consumer<ScoutTask> hook) {
@@ -218,6 +229,10 @@ public final class ScoutTask implements BotObserver, AuthHost {
     }
 
     public static String start(ServerData data) {
+        return start(data, false);
+    }
+
+    public static String start(ServerData data, boolean mine) {
         Minecraft mc = Minecraft.getInstance();
         if (!mc.isSameThread()) return "Not on the client thread";
         if (data == null || data.ip == null || data.ip.isBlank()) return "No server selected";
@@ -227,9 +242,9 @@ public final class ScoutTask implements BotObserver, AuthHost {
         int view = Math.max(4, Math.min(8, mc.options.renderDistance().get()));
         BotClient bot;
         try {
-            bot = new BotClient(settings.options(data.ip).viewDistance(view).brand("quilt").build());
+            bot = client(settings, data.ip, view, mine);
         } catch (Throwable t) {
-            ScoutTask failed = new ScoutTask(data, null, settings, view);
+            ScoutTask failed = new ScoutTask(data, null, settings, view, mine);
             failed.finished = true;
             failed.state = State.FAILED;
             failed.endedAt = System.currentTimeMillis();
@@ -238,7 +253,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
             current = failed;
             return failed.result;
         }
-        ScoutTask task = new ScoutTask(data, bot, settings, view);
+        ScoutTask task = new ScoutTask(data, bot, settings, view, mine);
         current = task;
         ScanTarget.scout(task.target);
         task.resetBefore();
@@ -247,15 +262,19 @@ public final class ScoutTask implements BotObserver, AuthHost {
         AntibotVerifier verifier = new AntibotVerifier();
         task.antibotVerifier = verifier;
         verifier.attach(bot);
+        task.hooks();
+        bot.start();
+        return null;
+    }
+
+    private void hooks() {
         for (Consumer<ScoutTask> h : HOOKS) {
             try {
-                h.accept(task);
+                h.accept(this);
             } catch (Throwable t) {
                 LOG.warn("[Hontun] Scout hook failed", t);
             }
         }
-        bot.start();
-        return null;
     }
 
     public static void stopCurrent() {
@@ -413,6 +432,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
         Connection c = conn;
         try {
             AnticheatDetect.COLLECTOR.observe(packet);
+            Session.observe(packet);
             ServerSoftware.observe(packet);
             CookieObserver.observe(packet, c);
         } catch (Throwable t) {
@@ -434,6 +454,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
     private void login(Packet<?> packet, Connection c) {
         if (packet instanceof ClientboundLoginFinishedPacket) {
             ServerSoftware.resetConfig();
+            Session.switched();
             VersionKeeper.clear();
             ResourcePackInfo.configuring(c);
         }
@@ -486,12 +507,14 @@ public final class ScoutTask implements BotObserver, AuthHost {
                 joinStep = add(Kind.ACTIVE, "Moving to another server", 0);
                 waitMain(() -> HopTracker.configurationStart(c));
                 ServerSoftware.resetConfig();
+                Session.switched();
                 VersionKeeper.clear();
                 ResourcePackInfo.configuring(c);
             }
             case ClientboundPlayerInfoUpdatePacket info -> playerInfo(info);
             case ClientboundPlayerInfoRemovePacket remove -> playerRemove(remove);
             case ClientboundCommandSuggestionsPacket suggestions -> {
+                target.pace().answered();
                 PluginScanner.INSTANCE.suggestions(target, suggestions);
                 PlayerRoster.INSTANCE.suggestions(target, suggestions);
             }
@@ -515,6 +538,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
             ResourcePackInfo.joined(c);
             ServerSoftware.onPositionApplied();
             visitStarted = true;
+            visitConn = c;
             HopTracker.Hop hop = HopTracker.current();
             int n = hop == null ? 0 : hop.number();
             if (n == 1) visitAt = hop.at();
@@ -597,7 +621,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
                 add(Kind.NOTE, "Transferred to " + detail, 0);
                 connectStep = add(Kind.ACTIVE, "Connecting to " + detail, 0);
                 AntibotVerifier av = antibotVerifier;
-                if (av != null && av.isPassed()) {
+                if (av != null && av.isLimbo()) {
                     hintFromSoftwareDetection(av);
                     add(Kind.NOTE, av.limboLabel() + " verification passed", 0);
                 }
@@ -786,11 +810,21 @@ public final class ScoutTask implements BotObserver, AuthHost {
     private void closed(BotDisconnect d) {
         if (finished) return;
         if (finishing && d.kind() == BotDisconnect.Kind.STOPPED) return;
+        ScoutReason reason = ScoutReason.of(d, data);
+        if (reason.clear()) {
+            why = reason.kind();
+            String said = d.text() == null ? "" : d.text().strip();
+            failActive();
+            if (d.kind() == BotDisconnect.Kind.KICKED && !said.isEmpty()) add(Kind.NOTE, "Kicked: " + said, 0);
+            finish(State.FAILED, reason.text());
+            return;
+        }
         if (d.kind() == BotDisconnect.Kind.KICKED && reconnectAttempts < MAX_RECONNECTS && !isBanKick(d)) {
             reconnectAttempts++;
             String msg = d.text() == null ? "" : d.text().strip();
+            failActive();
+            add(Kind.NOTE, "Kicked, reconnecting (" + reconnectAttempts + "/" + MAX_RECONNECTS + ")" + (msg.isEmpty() ? "" : ": " + msg), 0);
             if (msg.length() > 100) msg = msg.substring(0, 100) + "…";
-            add(Kind.NOTE, "Kicked, reconnecting (" + reconnectAttempts + "/" + MAX_RECONNECTS + ")", 0);
             LOG.info("[Hontun] Kicked: {}, reconnect {}/{}", msg, reconnectAttempts, MAX_RECONNECTS);
             hintSystemFromKick(d);
             scheduleReconnect();
@@ -803,7 +837,6 @@ public final class ScoutTask implements BotObserver, AuthHost {
 
     private String describe(BotDisconnect d) {
         String text = d.text() == null ? "" : d.text().strip();
-        if (text.length() > 160) text = text.substring(0, 160) + "…";
         return switch (d.kind()) {
             case STOPPED -> "Stopped";
             case KICKED -> "Kicked: " + text;
@@ -813,7 +846,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
             case RESOLVE_FAILED -> "Could not resolve the address";
             case CONNECT_FAILED -> prefixed("Could not connect", text);
             case PROXY_FAILED -> prefixed("The proxy failed", text);
-            case ONLINE_MODE -> "Online-mode server, set the bot account to Current account";
+            case ONLINE_MODE -> "Online mode, only real accounts can join";
             case AUTH_FAILED -> prefixed("Session login failed", text);
             case TRANSFERRED -> text.isEmpty() ? "Transferred, not followed" : text;
             case PROTOCOL_ERROR -> "Protocol error" + (text.isEmpty() ? "" : ": " + text);
@@ -841,7 +874,14 @@ public final class ScoutTask implements BotObserver, AuthHost {
         if (lower.contains("botsentry")) av.hintSystem("BotSentry");
     }
 
+    private void closeVisit() {
+        if (!visitStarted || !HopTracker.visiting(visitConn)) return;
+        SnapshotCollector.sampleNow();
+        HopTracker.disconnect();
+    }
+
     private void scheduleReconnect() {
+        closeVisit();
         BotClient old = bot;
         if (old != null) {
             old.unobserve(this);
@@ -856,16 +896,19 @@ public final class ScoutTask implements BotObserver, AuthHost {
         if (finished || finishing) return;
         BotClient newBot;
         try {
-            newBot = new BotClient(settings.options(data.ip).viewDistance(viewDistance).brand("quilt").build());
+            newBot = client(settings, data.ip, viewDistance, mine);
         } catch (Throwable t) {
             finish(State.FAILED, "Reconnect failed: " + (t.getMessage() == null ? t.toString() : t.getMessage()));
             return;
         }
         bot = newBot;
+        HopTracker.connecting();
+        CookieObserver.connecting(data.ip);
         connectStep = add(Kind.ACTIVE, "Reconnecting to " + data.ip, 0);
         newBot.observe(this);
         AntibotVerifier av = antibotVerifier;
         if (av != null) av.attach(newBot);
+        hooks();
         newBot.start();
     }
 
@@ -884,12 +927,9 @@ public final class ScoutTask implements BotObserver, AuthHost {
         finishing = true;
         feeding = false;
         finished = true;
-        Connection c = conn;
+        CookieObserver.transferEnded();
         try {
-            if (clean && visitStarted && HopTracker.visiting(c)) {
-                SnapshotCollector.sampleNow();
-                HopTracker.disconnect();
-            }
+            if (clean) closeVisit();
         } catch (Throwable t) {
             LOG.warn("[Hontun] Scout could not close the visit", t);
         }
@@ -1022,6 +1062,19 @@ public final class ScoutTask implements BotObserver, AuthHost {
         }
     }
 
+    private void failActive() {
+        synchronized (this) {
+            boolean changed = false;
+            for (int i = 0; i < steps.size(); i++) {
+                Step st = steps.get(i);
+                if (st.kind() != Kind.ACTIVE || st.id() == watchStep) continue;
+                steps.set(i, new Step(st.id(), Kind.FAILED, st.text(), st.visit(), st.hop(), System.currentTimeMillis()));
+                changed = true;
+            }
+            if (changed) publish();
+        }
+    }
+
     private void updateHop(int id, String text, long visit, int hop) {
         synchronized (this) {
             for (int i = 0; i < steps.size(); i++) {
@@ -1036,7 +1089,7 @@ public final class ScoutTask implements BotObserver, AuthHost {
 
     private void publish() {
         String name = bot == null ? "" : bot.name();
-        view = new View(address, name == null ? "" : name, state, startedAt, endedAt, List.copyOf(steps), result);
+        view = new View(address, name == null ? "" : name, state, startedAt, endedAt, List.copyOf(steps), result, why);
         VERSION.incrementAndGet();
     }
 
@@ -1057,7 +1110,9 @@ public final class ScoutTask implements BotObserver, AuthHost {
 
         @Override
         public boolean send(Packet<?> packet) {
-            return live() && bot.send(packet);
+            if (!live() || !bot.send(packet)) return false;
+            pace().sent(packet);
+            return true;
         }
 
         @Override

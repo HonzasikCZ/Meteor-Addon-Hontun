@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.copy;
 
+import cz.honzasik.hontun.gui.hud.AimHint;
 import com.mojang.blaze3d.platform.InputConstants;
 import cz.honzasik.hontun.copy.capture.Hologram;
 import cz.honzasik.hontun.copy.capture.HologramScanner;
@@ -38,6 +39,10 @@ public final class HologramPicker {
         return active;
     }
 
+    public boolean aiming() {
+        return aimed != null;
+    }
+
     public List<Target> targets() {
         return targets;
     }
@@ -67,7 +72,7 @@ public final class HologramPicker {
             return;
         }
         if (ticks++ % 4 != 0) return;
-        aimed = HologramScanner.aimed(HologramScanner.scan(), 1.0f);
+        aimed = HologramScanner.aimed(HologramScanner.outlines(), 1.0f);
     }
 
     @EventHandler
@@ -87,6 +92,9 @@ public final class HologramPicker {
         aimed = found;
         Hologram h = found.hologram();
         Copier.Report report = Copier.hologram(h, targets);
+        int n = h.lines().size();
+        if (report.wrote()) AimHint.done("Copied", n == 1 ? ", 1 line" : ", " + n + " lines");
+        else AimHint.failed("Nothing was copied");
         ChatUtils.sendMsg(0, "Copy", ChatFormatting.LIGHT_PURPLE, Copier.describe(report.wrote() ? describe(h) : "Nothing was copied", report));
     }
 
@@ -101,6 +109,6 @@ public final class HologramPicker {
     }
 
     public static Component hint() {
-        return Component.literal("Aim at a hologram (it gets a blue box) and left-click to copy it. Use .copy holograms off to stop.");
+        return Component.literal("Hologram copy mode is on, .copy holograms off stops it.");
     }
 }

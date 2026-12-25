@@ -31,26 +31,31 @@ public final class HontunContainers {
         int h = a.hontun$imageHeight();
         if (s instanceof ContainerScreen) h -= 1;
 
-        panel(g, x, y, w, h);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        panel(g, b, x, y, w, h);
 
         List<Slot> slots = s.getMenu().slots;
         int big = s instanceof CraftingScreen ? 0 : (s instanceof AbstractFurnaceScreen<?> ? 2 : -1);
         for (int i = 0; i < slots.size(); i++) {
             Slot slot = slots.get(i);
             if (!slot.isActive()) continue;
-            if (i == big) slot(g, x + slot.x - 5, y + slot.y - 5, 26);
-            else slot(g, x + slot.x - 1, y + slot.y - 1, 18);
+            if (i == big) slot(g, b, x + slot.x - 5, y + slot.y - 5, 26);
+            else slot(g, b, x + slot.x - 1, y + slot.y - 1, 18);
         }
 
         if (s instanceof InventoryScreen) {
-            well(g, x + 25, y + 7, 51, 72);
+            well(g, b, x + 25, y + 7, 51, 72);
+            b.flush();
             arrow(g, x + 135, y + 29, 16, 13, decorColor());
         } else if (s instanceof CraftingScreen) {
+            b.flush();
             arrow(g, x + 90, y + 35, 22, 15, decorColor());
         } else if (s instanceof AbstractFurnaceScreen<?>) {
+            b.flush();
             flameEmpty(g, x + 56, y + 36);
             arrowEmpty(g, x + 79, y + 34);
         }
+        b.flush();
     }
 
     private static final String[] FLAME = {
@@ -158,23 +163,23 @@ public final class HontunContainers {
             if (front) {
                 HontunShapes.fillClipped(g, x + 1, y + 1, n - 2, n - 2, 2, 2, HontunTheme.argb(0x2A, hi));
             } else {
-                HontunShapes.glow(g, x, y, n, n, 3, acc, 2, 0x70);
-                HontunShapes.fillClipped(g, x, y, n, n, 3, 3, HontunTheme.argb(0x3C, acc));
-                HontunShapes.outlineClipped(g, x, y, n, n, 3, 3, HontunTheme.argb(0xE6, acc));
+                HontunShapes.Batch b = new HontunShapes.Batch(g);
+                HontunShapes.glow(b, x, y, n, n, 3, acc, 2, 0x70);
+                HontunShapes.fillClipped(b, x, y, n, n, 3, 3, HontunTheme.argb(0x3C, acc));
+                HontunShapes.outlineClipped(b, x, y, n, n, 3, 3, HontunTheme.argb(0xE6, acc));
+                b.flush();
             }
         } else if (HontunTheme.modern1()) {
             if (front) {
                 g.fill(x + 1, y + 1, x + n - 1, y + n - 1, HontunTheme.argb(0x2A, hi));
             } else {
-                g.fill(x, y, x + n, y + n, HontunTheme.argb(0x3C, acc));
-                HontunCards.border(g, x, y, n, n, HontunTheme.argb(0xE6, acc));
+                HontunCards.box(g, x, y, n, n, HontunTheme.argb(0x3C, acc), HontunTheme.argb(0xE6, acc));
             }
         } else {
             if (front) {
                 g.fill(x + 1, y + 1, x + n - 1, y + n - 1, HontunTheme.argb(0x38, 0xFFFFFF));
             } else {
-                g.fill(x, y, x + n, y + n, HontunTheme.argb(0x46, acc));
-                rect(g, x, y, n, n, HontunTheme.argb(0xFF, acc));
+                HontunCards.framed(g, x, y, n, n, HontunTheme.argb(0x46, acc), HontunTheme.argb(0xFF, acc));
             }
         }
         return true;
@@ -258,6 +263,7 @@ public final class HontunContainers {
     private static void mask(GuiGraphicsExtractor g, String[] m, int x, int y, int rowFrom, int colTo,
                              int topArgb, int bottomArgb) {
         int half = m.length / 2;
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         for (int r = rowFrom; r < m.length; r++) {
             String row = m[r];
             int limit = Math.min(colTo, row.length());
@@ -267,12 +273,13 @@ public final class HontunContainers {
                 if (row.charAt(c) != '#') { c++; continue; }
                 int start = c;
                 while (c < limit && row.charAt(c) == '#') c++;
-                g.fill(x + start, y + r, x + c, y + r + 1, argb);
+                b.fill(x + start, y + r, x + c, y + r + 1, argb);
             }
         }
+        b.flush();
     }
 
-    private static void panel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    private static void panel(GuiGraphicsExtractor g, HontunShapes.Batch b, int x, int y, int w, int h) {
         if (HontunTheme.terminal()) {
             TerminalWidgets.panel(g, x, y, w, h);
             return;
@@ -284,24 +291,24 @@ public final class HontunContainers {
             return;
         }
         if (HontunTheme.modern2()) {
-            HontunShapes.glow(g, x, y, w, h, 6, HontunTheme.accent(), 2, 0x50);
-            HontunShapes.fillClipped(g, x, y, w, h, 6, 6, HontunTheme.argb(0xF4, HontunTheme.surface0()));
-            HontunShapes.outlineClipped(g, x, y, w, h, 6, 6, HontunTheme.argb(0xFF, HontunTheme.accentLo()));
+            HontunShapes.glow(b, x, y, w, h, 6, HontunTheme.accent(), 2, 0x50);
+            HontunShapes.fillClipped(b, x, y, w, h, 6, 6, HontunTheme.argb(0xF4, HontunTheme.surface0()));
+            HontunShapes.outlineClipped(b, x, y, w, h, 6, 6, HontunTheme.argb(0xFF, HontunTheme.accentLo()));
             return;
         }
         if (HontunTheme.modern1()) {
-            g.fillGradient(x, y, x + w, y + h, HontunTheme.argb(0xF4, HontunTheme.surface1()),
+            b.gradient(x, y, x + w, y + h, HontunTheme.argb(0xF4, HontunTheme.surface1()),
                     HontunTheme.argb(0xF4, HontunTheme.surface0()));
-            HontunCards.border(g, x, y, w, h, HontunTheme.argb(0x80, HontunTheme.overlay0()));
-            g.fillGradient(x + 1, y + h - 2, x + w - 1, y + h, HontunTheme.argb(0xFF, HontunTheme.accent()),
+            HontunCards.border(b, x, y, w, h, HontunTheme.argb(0x80, HontunTheme.overlay0()));
+            b.gradient(x + 1, y + h - 2, x + w - 1, y + h, HontunTheme.argb(0xFF, HontunTheme.accent()),
                     HontunTheme.argb(0xFF, HontunTheme.accentHi()));
             return;
         }
-        g.fill(x, y, x + w, y + h, HontunTheme.argb(0xF2, HontunTheme.base()));
-        rect(g, x, y, w, h, HontunTheme.argb(0xCC, HontunTheme.accent()));
+        b.fill(x, y, x + w, y + h, HontunTheme.argb(0xF2, HontunTheme.base()));
+        HontunCards.frame(b, x, y, w, h, HontunTheme.argb(0xCC, HontunTheme.accent()));
     }
 
-    private static void slot(GuiGraphicsExtractor g, int x, int y, int size) {
+    private static void slot(GuiGraphicsExtractor g, HontunShapes.Batch b, int x, int y, int size) {
         if (HontunTheme.terminal()) {
             TerminalWidgets.slot(g, x, y, size);
             return;
@@ -318,25 +325,24 @@ public final class HontunContainers {
             return;
         }
         if (HontunTheme.modern2()) {
-            HontunShapes.fillClipped(g, x, y, size, size, 3, 3, HontunTheme.argb(0xFF, HontunTheme.crust()));
-            HontunShapes.outlineClipped(g, x, y, size, size, 3, 3, HontunTheme.argb(0xB0, HontunTheme.overlay0()));
+            HontunShapes.fillClipped(b, x, y, size, size, 3, 3, HontunTheme.argb(0xFF, HontunTheme.crust()));
+            HontunShapes.outlineClipped(b, x, y, size, size, 3, 3, HontunTheme.argb(0xB0, HontunTheme.overlay0()));
             return;
         }
         if (HontunTheme.modern1()) {
-            g.fill(x, y, x + size, y + size, HontunTheme.argb(0xFF, HontunTheme.mantle()));
-            HontunCards.border(g, x, y, size, size, HontunTheme.argb(0x90, HontunTheme.overlay0()));
+            b.fill(x, y, x + size, y + size, HontunTheme.argb(0xFF, HontunTheme.mantle()));
+            HontunCards.border(b, x, y, size, size, HontunTheme.argb(0x90, HontunTheme.overlay0()));
             return;
         }
-        g.fill(x, y, x + size, y + size, HontunTheme.argb(0xFF, HontunTheme.crust()));
-        int dark = HontunTheme.argb(0xFF, 0x050506);
-        int light = HontunTheme.argb(0xFF, HontunTheme.overlay1());
-        g.fill(x, y, x + size - 1, y + 1, dark);
-        g.fill(x, y, x + 1, y + size - 1, dark);
-        g.fill(x + 1, y + size - 1, x + size, y + size, light);
-        g.fill(x + size - 1, y + 1, x + size, y + size, light);
+        inset(b, x, y, size, size);
     }
 
-    private static void well(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+    private static void inset(HontunShapes.Batch b, int x, int y, int w, int h) {
+        b.fill(x, y, x + w, y + h, HontunTheme.argb(0xFF, HontunTheme.crust()));
+        HontunCards.bevel(b, x, y, w, h, HontunTheme.argb(0xFF, 0x050506), HontunTheme.argb(0xFF, HontunTheme.overlay1()));
+    }
+
+    private static void well(GuiGraphicsExtractor g, HontunShapes.Batch b, int x, int y, int w, int h) {
         if (HontunTheme.terminal()) {
             TerminalWidgets.well(g, x, y, w, h);
             return;
@@ -351,21 +357,16 @@ public final class HontunContainers {
             return;
         }
         if (HontunTheme.modern2()) {
-            HontunShapes.fillClipped(g, x, y, w, h, 5, 5, HontunTheme.argb(0xFF, HontunTheme.crust()));
-            HontunShapes.outlineClipped(g, x, y, w, h, 5, 5, HontunTheme.argb(0xB0, HontunTheme.overlay0()));
+            HontunShapes.fillClipped(b, x, y, w, h, 5, 5, HontunTheme.argb(0xFF, HontunTheme.crust()));
+            HontunShapes.outlineClipped(b, x, y, w, h, 5, 5, HontunTheme.argb(0xB0, HontunTheme.overlay0()));
             return;
         }
-        g.fill(x, y, x + w, y + h, HontunTheme.argb(0xFF, HontunTheme.crust()));
         if (HontunTheme.modern1()) {
-            HontunCards.border(g, x, y, w, h, HontunTheme.argb(0x90, HontunTheme.overlay0()));
+            b.fill(x, y, x + w, y + h, HontunTheme.argb(0xFF, HontunTheme.crust()));
+            HontunCards.border(b, x, y, w, h, HontunTheme.argb(0x90, HontunTheme.overlay0()));
             return;
         }
-        int dark = HontunTheme.argb(0xFF, 0x050506);
-        int light = HontunTheme.argb(0xFF, HontunTheme.overlay1());
-        g.fill(x, y, x + w - 1, y + 1, dark);
-        g.fill(x, y, x + 1, y + h - 1, dark);
-        g.fill(x + 1, y + h - 1, x + w, y + h, light);
-        g.fill(x + w - 1, y + 1, x + w, y + h, light);
+        inset(b, x, y, w, h);
     }
 
     private static void arrow(GuiGraphicsExtractor g, int x, int y, int w, int h, int col) {
@@ -381,17 +382,12 @@ public final class HontunContainers {
         int cy = y + h / 2;
         int head = h / 2 + 1;
         int headX = x + w - head;
-        g.fill(x, cy - 1, headX, cy + 2, col);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x, cy - 1, headX, cy + 2, col);
         for (int i = 0; i < head; i++) {
             int half = head - 1 - i;
-            g.fill(headX + i, cy - half, headX + i + 1, cy + half + 1, col);
+            b.fill(headX + i, cy - half, headX + i + 1, cy + half + 1, col);
         }
-    }
-
-    private static void rect(GuiGraphicsExtractor g, int x, int y, int w, int h, int argb) {
-        g.fill(x, y, x + w, y + 1, argb);
-        g.fill(x, y + h - 1, x + w, y + h, argb);
-        g.fill(x, y + 1, x + 1, y + h - 1, argb);
-        g.fill(x + w - 1, y + 1, x + w, y + h - 1, argb);
+        b.flush();
     }
 }

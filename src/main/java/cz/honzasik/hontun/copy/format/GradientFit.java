@@ -11,7 +11,7 @@ public final class GradientFit {
     public static final int TOLERANCE = 2;
 
     public interface Curve {
-        int[] colors(int from, int to, int length);
+        int color(int from, int to, int length, int index);
     }
 
     public record Piece(List<StyledText.Run> runs, int from, int to, String text, StyledText.Look look) {
@@ -114,12 +114,12 @@ public final class GradientFit {
 
     private static boolean fits(List<Cell> cells, int start, int end, Curve curve) {
         int n = end - start + 1;
-        int[] want = curve.colors(cells.get(start).look.color(), cells.get(end).look.color(), n);
-        if (want == null) return false;
+        int from = cells.get(start).look.color();
+        int to = cells.get(end).look.color();
         for (int k = 0; k < n; k++) {
             Cell c = cells.get(start + k);
             if (c.space() && !c.look.visibleOnSpace()) continue;
-            if (!close(want[k], c.look.color())) return false;
+            if (!close(curve.color(from, to, n, k), c.look.color())) return false;
         }
         return true;
     }

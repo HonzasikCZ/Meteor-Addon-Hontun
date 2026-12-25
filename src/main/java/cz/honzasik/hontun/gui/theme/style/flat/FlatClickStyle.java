@@ -1008,7 +1008,7 @@ public class FlatClickStyle extends ClickStyle {
         if (!v.scrollable() || !v.hasScrollBar) return;
 
         HontunGuiTheme t = v.theme();
-        boolean drag = v.isFocused();
+        boolean drag = v.focused;
         double hv = FlatAnim.tween(v, HOVER, v.barHovered() || drag, anim(AnimRole.SCROLLBAR));
         double dg = FlatAnim.tween(v, DRAG, drag, anim(AnimRole.SCROLLBAR));
 

@@ -24,3 +24,7 @@ run/
 .claude/
 
 branding/
+tools/
+_work/
+plugin.yml
+velocity-plugin.json

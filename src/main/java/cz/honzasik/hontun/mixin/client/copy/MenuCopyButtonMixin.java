@@ -2,6 +2,7 @@ package cz.honzasik.hontun.mixin.client.copy;
 
 import cz.honzasik.hontun.copy.MenuButton;
 import cz.honzasik.hontun.mixin.client.multiplayer.ScreenInvoker;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,6 +15,6 @@ public abstract class MenuCopyButtonMixin {
     private void hontun$menuCopyButton(CallbackInfo ci) {
         AbstractContainerScreen<?> self = (AbstractContainerScreen<?>) (Object) this;
         if (!MenuButton.INSTANCE.shows(self)) return;
-        ((ScreenInvoker) self).hontun$addRenderableWidget(MenuButton.INSTANCE.widget(self));
+        for (AbstractWidget widget : MenuButton.INSTANCE.widgets(self)) ((ScreenInvoker) self).hontun$addRenderableWidget(widget);
     }
 }

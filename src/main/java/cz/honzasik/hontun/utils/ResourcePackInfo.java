@@ -31,6 +31,8 @@ public final class ResourcePackInfo {
                        State state, long loadedAt, Phase loadedPhase, long loadedAfterJoin,
                        int survivedJumps, boolean popped, Origin origin, String originWhy, boolean preLogin) {}
 
+    record Here(Pack pack, boolean earlier) {}
+
     private static final class Entry {
         UUID id;
         String url, hash, prompt;
@@ -304,6 +306,26 @@ public final class ResourcePackInfo {
 
     public static List<Pack> packs() {
         return packs(null);
+    }
+
+    static synchronized int stamp() {
+        int stamp = jumps;
+        for (Entry e : ENTRIES.values()) {
+            stamp = stamp * 31 + e.order * 8 + (e.popped ? 4 : 0) + (e.pending ? 2 : 0) + (e.state == State.LOADED ? 1 : 0);
+        }
+        return stamp;
+    }
+
+    static List<Here> here() {
+        packs();
+        synchronized (ResourcePackInfo.class) {
+            List<Here> out = new ArrayList<>(ENTRIES.size());
+            for (Entry e : ENTRIES.values()) if (e.jumpsBefore >= jumps) out.add(new Here(view(e), false));
+            for (Entry e : ENTRIES.values()) {
+                if (e.jumpsBefore < jumps && !e.popped && !e.pending && e.state == State.LOADED) out.add(new Here(view(e), true));
+            }
+            return out;
+        }
     }
 
     public static List<Pack> packs(String proxy) {

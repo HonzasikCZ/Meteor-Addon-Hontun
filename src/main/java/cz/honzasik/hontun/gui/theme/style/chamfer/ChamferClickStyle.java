@@ -193,6 +193,11 @@ public class ChamferClickStyle extends ClickStyle {
     }
 
     @Override
+    public double foldBottom(HontunGuiTheme t, double top, double bottom) {
+        return px(bottom) - 2 * u(t);
+    }
+
+    @Override
     public boolean legibilityShadow(HontunGuiTheme t) {
         ensureListener();
         if (t.light()) return consumeHelpShadow();
@@ -791,6 +796,16 @@ public class ChamferClickStyle extends ClickStyle {
         int u = u(t);
         int x = px(s.x + s.width / 2) - u / 2;
         rect(GuiFill.of(renderer), x, px(s.y), x + u, px(s.y + s.height), argb(ink(t, 0x50), t.overlay0Color()));
+    }
+
+    @Override
+    public void scrollbarThumb(WHontunView v, double[] out) {
+        double bar = v.barHeight();
+        double h = Math.max(8 * u(v.theme()), bar);
+        out[0] = v.barX();
+        out[1] = Math.max(v.y, Math.min(v.barY() - (h - bar) / 2, v.y + v.height - h));
+        out[2] = v.barWidth();
+        out[3] = h;
     }
 
     @Override

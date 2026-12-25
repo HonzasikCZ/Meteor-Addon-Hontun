@@ -3,7 +3,9 @@ package cz.honzasik.hontun.utils;
 import net.minecraft.client.resources.server.PackLoadFeedback;
 import net.minecraft.util.HttpUtil;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.UUID;
@@ -46,7 +48,8 @@ public final class PackTracker {
     public static synchronized void pushed(UUID id) {
         int stage = ConnectTracker.stage();
         if (ConnectTracker.started() == 0L || ConnectTracker.finished() || stage < 2) return;
-        Pack p = PACKS.computeIfAbsent(id, k -> new Pack());
+        Pack p = new Pack();
+        PACKS.put(id, p);
         p.anchor = Math.min(stage, ConnectTracker.STAGES - 1);
         if (startedAt == 0L) startedAt = System.currentTimeMillis();
         endedAt = 0L;
@@ -54,6 +57,10 @@ public final class PackTracker {
 
     public static synchronized void popped(UUID id) {
         PACKS.remove(id);
+    }
+
+    public static synchronized void poppedAll() {
+        PACKS.clear();
     }
 
     private static synchronized void update(UUID id, PackLoadFeedback.Update update) {
@@ -80,39 +87,62 @@ public final class PackTracker {
 
     public static HttpUtil.DownloadProgressListener wrap(HttpUtil.DownloadProgressListener inner, int total) {
         downloadsStarted(total);
-        return new HttpUtil.DownloadProgressListener() {
-            @Override
-            public void requestStart() {
-                synchronized (PackTracker.class) {
-                    downloadIndex++;
-                    bytes = 0L;
-                    size = -1L;
-                    downloading = true;
-                            }
-                inner.requestStart();
-            }
+        return new Tracked(inner);
+    }
 
-            @Override
-            public void downloadStart(OptionalLong sizeBytes) {
-                size = sizeBytes.isPresent() ? sizeBytes.getAsLong() : -1L;
+    public static final class Tracked implements HttpUtil.DownloadProgressListener {
+        private final HttpUtil.DownloadProgressListener inner;
+        private volatile List<UUID> order = List.of();
+        private volatile int at = -1;
+
+        private Tracked(HttpUtil.DownloadProgressListener inner) {
+            this.inner = inner;
+        }
+
+        public void order(Collection<UUID> ids) {
+            order = List.copyOf(ids);
+        }
+
+        private UUID id() {
+            List<UUID> ids = order;
+            return at >= 0 && at < ids.size() ? ids.get(at) : null;
+        }
+
+        @Override
+        public void requestStart() {
+            synchronized (PackTracker.class) {
+                downloadIndex++;
                 bytes = 0L;
-                inner.downloadStart(sizeBytes);
+                size = -1L;
+                downloading = true;
             }
+            at++;
+            PackLoads.requested(id());
+            inner.requestStart();
+        }
 
-            @Override
-            public void downloadedBytes(long bytesSoFar) {
-                bytes = bytesSoFar;
-                inner.downloadedBytes(bytesSoFar);
-            }
+        @Override
+        public void downloadStart(OptionalLong sizeBytes) {
+            size = sizeBytes.isPresent() ? sizeBytes.getAsLong() : -1L;
+            bytes = 0L;
+            PackLoads.downloading(id());
+            inner.downloadStart(sizeBytes);
+        }
 
-            @Override
-            public void requestFinished(boolean success) {
-                synchronized (PackTracker.class) {
-                    downloading = false;
-                            }
-                inner.requestFinished(success);
+        @Override
+        public void downloadedBytes(long bytesSoFar) {
+            bytes = bytesSoFar;
+            inner.downloadedBytes(bytesSoFar);
+        }
+
+        @Override
+        public void requestFinished(boolean success) {
+            synchronized (PackTracker.class) {
+                downloading = false;
             }
-        };
+            PackLoads.downloaded(id(), success);
+            inner.requestFinished(success);
+        }
     }
 
     public static PackLoadFeedback wrap(PackLoadFeedback inner) {
@@ -127,6 +157,11 @@ public final class PackTracker {
             public void reportFinalResult(UUID id, PackLoadFeedback.FinalResult result) {
                 PackTracker.result(id, result);
                 ResourcePackInfo.result(id, result);
+                PackLoads.result(id, result);
+                if (result == PackLoadFeedback.FinalResult.APPLIED) {
+                    PackOrigin.applied();
+                    PackGlyphs.refresh();
+                }
                 inner.reportFinalResult(id, result);
             }
         };

@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.bot.squad;
 
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -10,15 +11,22 @@ import java.util.function.IntConsumer;
 public final class Squad {
     public static final int CAP = SquadEngine.CAP;
 
-    public enum Mark { OK, FAIL, WAIT, NOTE, CHAT, WARN, LEFT }
+    public enum Mark { OK, FAIL, WAIT, NOTE, CHAT, WARN, LEFT, GOT, MENU }
 
     public record View(int id, String name, String server, String status, boolean ready, boolean afk, boolean talks) {
     }
 
-    public record Line(long at, Mark mark, int bot, String text) {
+    public record Line(long at, Mark mark, int bot, String text, Component rich, int who, boolean shared) {
+        public boolean about(int id) {
+            return bot == id || (who & SquadLog.bit(id)) != 0;
+        }
     }
 
     public record Sent(int sent, int skipped, String error) {
+    }
+
+    public record Card(int id, String name, String status, boolean ready, boolean dead, float health, float maxHealth, int food,
+                       String world, double distance, List<ItemStack> hotbar, int held) {
     }
 
     private Squad() {
@@ -81,6 +89,18 @@ public final class Squad {
         return SquadEngine.INSTANCE.afk(id, on);
     }
 
+    public static Card card(int id) {
+        return SquadEngine.INSTANCE.card(id);
+    }
+
+    public static List<Card> cards() {
+        return SquadEngine.INSTANCE.cards();
+    }
+
+    public static int aimed() {
+        return SquadEngine.INSTANCE.aimedId();
+    }
+
     public static int nearest() {
         return SquadEngine.INSTANCE.nearest(-1);
     }
@@ -98,15 +118,15 @@ public final class Squad {
     }
 
     public static List<Line> console() {
-        return SquadEngine.INSTANCE.console();
+        return SquadLog.INSTANCE.lines();
     }
 
     public static int consoleVersion() {
-        return SquadEngine.INSTANCE.consoleVersion();
+        return SquadLog.INSTANCE.version();
     }
 
     public static void clearConsole() {
-        SquadEngine.INSTANCE.clearConsole();
+        SquadLog.INSTANCE.clear();
     }
 
     public static boolean playerName(String name) {
@@ -121,6 +141,18 @@ public final class Squad {
 
     public static void pick(IntConsumer action) {
         SquadPicker.INSTANCE.start(action);
+    }
+
+    public static boolean picking() {
+        return SquadPicker.INSTANCE.active();
+    }
+
+    public static boolean pickAimed() {
+        return SquadPicker.INSTANCE.aiming();
+    }
+
+    public static int pickSeconds() {
+        return SquadPicker.INSTANCE.seconds();
     }
 
     public static Component pickHint() {

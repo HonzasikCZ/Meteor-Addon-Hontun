@@ -6,21 +6,22 @@ import java.util.HashSet;
 import java.util.Set;
 
 public class SettingWatcher {
-    private static boolean watching = false;
+    private static Thread watcher;
     private static final Set<Setting<?>> touched = new HashSet<>();
 
     public static void start() {
-        watching = true;
         touched.clear();
+        watcher = Thread.currentThread();
     }
 
     public static Set<Setting<?>> stop() {
-        watching = false;
+        watcher = null;
         return new HashSet<>(touched);
     }
 
     public static void touch(Setting<?> setting) {
-        if (watching) {
+        Thread thread = watcher;
+        if (thread != null && thread == Thread.currentThread()) {
             touched.add(setting);
         }
     }

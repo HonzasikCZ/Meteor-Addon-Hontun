@@ -1,21 +1,14 @@
 package cz.honzasik.hontun.commands;
 
 import cz.honzasik.hontun.utils.MCUtil;
+import cz.honzasik.hontun.utils.Rejoin;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import meteordevelopment.meteorclient.commands.Command;
 import meteordevelopment.meteorclient.systems.accounts.types.CrackedAccount;
 import meteordevelopment.meteorclient.utils.Utils;
-import net.minecraft.client.gui.screens.ConnectScreen;
-import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 
 import static com.mojang.brigadier.arguments.StringArgumentType.word;
 
@@ -25,7 +18,7 @@ public class Reconnect extends Command {
     }
 
     @Override
-    public void build(LiteralArgumentBuilder<ClientSuggestionProvider> builder) {
+    public void build(LiteralArgumentBuilder builder) {
         builder.executes(ctx -> {
             execute(null);
             return SINGLE_SUCCESS;
@@ -54,17 +47,6 @@ public class Reconnect extends Command {
             return;
         }
 
-        MCUtil.MC.disconnect(new JoinMultiplayerScreen(new TitleScreen()), false);
-
-        CompletableFuture.delayedExecutor(100, TimeUnit.MILLISECONDS).execute(() -> MCUtil.forceMainThread(() ->
-
-            ConnectScreen.startConnecting(new JoinMultiplayerScreen(new TitleScreen()),
-                MCUtil.MC,
-                ServerAddress.parseString(server.ip),
-                server,
-                false,
-                null
-            )
-        ));
+        Rejoin.now(server);
     }
 }

@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.copy;
 
 import cz.honzasik.hontun.Hontun;
+import cz.honzasik.hontun.copy.capture.BossbarCapture;
 import cz.honzasik.hontun.copy.capture.Hologram;
 import cz.honzasik.hontun.copy.capture.MenuSnapshot;
 import cz.honzasik.hontun.copy.capture.Motion;
@@ -14,6 +15,8 @@ import cz.honzasik.hontun.copy.export.DeluxeMenusExport;
 import cz.honzasik.hontun.copy.export.FancyExport;
 import cz.honzasik.hontun.copy.export.FancyNpcsExport;
 import cz.honzasik.hontun.copy.export.MotdExport;
+import cz.honzasik.hontun.copy.export.PhoenixHologramsExport;
+import cz.honzasik.hontun.copy.export.PhoenixNpcsExport;
 import cz.honzasik.hontun.copy.export.TabExport;
 import cz.honzasik.hontun.copy.export.ZMenuExport;
 import cz.honzasik.hontun.inspect.Out;
@@ -25,14 +28,17 @@ import net.minecraft.network.chat.MutableComponent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class Copier {
-    public record Report(List<Output> outputs, Path dir, String error, boolean wrote) {
+    public record Report(List<Output> outputs, Path dir, String error, boolean wrote, List<String> names) {
         static Report failed(String error) {
-            return new Report(List.of(), null, error, false);
+            return new Report(List.of(), null, error, false, List.of());
         }
     }
 
@@ -77,6 +83,19 @@ public final class Copier {
         return finish(key, state, outputs);
     }
 
+    public static Report bossbar(List<Target> targets, BossbarCapture.Snapshot snap) {
+        if (snap == null) return Report.failed("Not connected to a server.");
+        if (snap.bars().isEmpty()) return Report.failed("No boss bar is shown right now.");
+        String key = CopyStore.saveKey();
+        CopyStore.State state = CopyStore.load(key);
+        state.bossbars = snap;
+        List<Output> outputs = new ArrayList<>();
+        for (Target t : targets) {
+            outputs.add(t == Target.TAB ? TabExport.export(state) : new Output(t).fail("no boss bars"));
+        }
+        return finish(key, state, outputs);
+    }
+
     public static Report hologram(Hologram h, List<Target> targets) {
         String key = CopyStore.saveKey();
         CopyStore.State state = CopyStore.load(key);
@@ -85,6 +104,7 @@ public final class Copier {
             String reason = switch (t) {
                 case DECENT_HOLOGRAMS -> DecentExport.unsupported(h);
                 case CMI -> CmiExport.unsupported(h);
+                case PHOENIX_HOLOGRAMS -> PhoenixHologramsExport.unsupported(h);
                 default -> null;
             };
             if (reason != null) {
@@ -101,8 +121,9 @@ public final class Copier {
             }
             if (index >= 0) list.set(index, h);
             else list.add(h);
-            Output all = exportHolograms(t, list);
-            all.notes.replaceWith(exportHolograms(t, List.of(h)).notes);
+            List<Npc> npcs = t == Target.FANCY_HOLOGRAMS ? state.npcs(Target.FANCY_NPCS) : List.of();
+            Output all = exportHolograms(t, list, npcs);
+            all.notes.replaceWith(exportHolograms(t, List.of(h), List.of()).notes);
             outputs.add(all);
         }
         return finish(key, state, outputs);
@@ -110,19 +131,59 @@ public final class Copier {
 
     public static Report menu(MenuSnapshot snap) {
         if (snap == null) return Report.failed("This menu can't be copied.");
-        String key = CopyStore.saveKey();
+        return menus(CopyStore.saveKey(), List.of(snap));
+    }
+
+    public static Report menus(String key, List<MenuSnapshot> found) {
         CopyStore.State state = CopyStore.load(key);
         List<MenuSnapshot> list = state.menus();
-        int index = -1;
-        for (int i = 0; i < list.size(); i++) {
-            if (snap.sameMenu(list.get(i))) {
-                index = i;
-                break;
-            }
+        List<Integer> at = merge(list, found);
+        List<String> all = Names.menus(list), names = new ArrayList<>();
+        List<MenuSnapshot> focus = new ArrayList<>();
+        for (int i : at) {
+            focus.add(list.get(i));
+            names.add(all.get(i));
         }
-        if (index >= 0) list.set(index, snap);
-        else list.add(snap);
-        return finish(key, state, List.of(DeluxeMenusExport.export(list, snap), ZMenuExport.export(list, snap)));
+        Report r = finish(key, state, List.of(DeluxeMenusExport.export(list, focus), ZMenuExport.export(list, focus)));
+        return new Report(r.outputs(), r.dir(), r.error(), r.wrote(), names);
+    }
+
+    public static List<String> names(List<MenuSnapshot> saved, List<MenuSnapshot> found) {
+        List<MenuSnapshot> list = new ArrayList<>(saved);
+        List<Integer> at = merge(list, found);
+        List<String> all = Names.menus(list), out = new ArrayList<>();
+        for (int i : at) out.add(all.get(i));
+        return out;
+    }
+
+    private static List<Integer> merge(List<MenuSnapshot> list, List<MenuSnapshot> found) {
+        Set<Integer> taken = new HashSet<>();
+        Map<String, String> ids = new HashMap<>();
+        List<Integer> at = new ArrayList<>();
+        for (MenuSnapshot m : found) {
+            int index = m.closest(list, taken);
+            MenuSnapshot old = index < 0 ? null : list.get(index);
+            String id = old == null || old.id().isEmpty() ? m.id() : old.id();
+            ids.put(m.id(), id);
+            MenuSnapshot next = m.with(id, m.sounds().isEmpty() && old != null ? old.sounds() : m.sounds(),
+                m.links().isEmpty() && old != null ? old.links() : m.links());
+            if (old == null) {
+                index = list.size();
+                list.add(next);
+            } else {
+                list.set(index, next);
+            }
+            taken.add(index);
+            at.add(index);
+        }
+        for (int i : at) {
+            MenuSnapshot m = list.get(i);
+            if (m.links().isEmpty()) continue;
+            List<MenuSnapshot.Link> links = new ArrayList<>();
+            for (MenuSnapshot.Link l : m.links()) links.add(new MenuSnapshot.Link(l.slot(), l.click(), ids.getOrDefault(l.target(), l.target())));
+            list.set(i, m.with(m.id(), m.sounds(), links));
+        }
+        return at;
     }
 
     public static Report motd(String key, Component motd) {
@@ -141,6 +202,7 @@ public final class Copier {
             String reason = switch (t) {
                 case FANCY_NPCS -> FancyNpcsExport.unsupported(npc);
                 case CITIZENS -> CitizensExport.unsupported(npc);
+                case PHOENIX_NPCS -> PhoenixNpcsExport.unsupported(npc);
                 default -> null;
             };
             if (reason != null) {
@@ -157,26 +219,29 @@ public final class Copier {
             }
             if (index >= 0) list.set(index, npc);
             else list.add(npc);
-            Output all = exportNpcs(t, list);
-            if (all.error == null) all.notes.replaceWith(exportNpcs(t, List.of(npc)).notes);
+            List<Hologram> holograms = t == Target.FANCY_NPCS ? state.holograms(Target.FANCY_HOLOGRAMS) : List.of();
+            Output all = exportNpcs(t, list, holograms);
+            if (all.error == null) all.notes.replaceWith(exportNpcs(t, List.of(npc), List.of()).notes);
             outputs.add(all);
         }
         return finish(key, state, outputs);
     }
 
-    private static Output exportHolograms(Target t, List<Hologram> list) {
+    private static Output exportHolograms(Target t, List<Hologram> list, List<Npc> npcs) {
         return switch (t) {
             case DECENT_HOLOGRAMS -> DecentExport.export(list);
-            case FANCY_HOLOGRAMS -> FancyExport.export(list);
+            case FANCY_HOLOGRAMS -> FancyExport.export(list, npcs);
             case CMI -> CmiExport.holograms(list);
+            case PHOENIX_HOLOGRAMS -> PhoenixHologramsExport.export(list);
             default -> new Output(t).fail("no holograms");
         };
     }
 
-    private static Output exportNpcs(Target t, List<Npc> list) {
+    private static Output exportNpcs(Target t, List<Npc> list, List<Hologram> holograms) {
         return switch (t) {
-            case FANCY_NPCS -> FancyNpcsExport.export(list);
+            case FANCY_NPCS -> FancyNpcsExport.export(list, holograms);
             case CITIZENS -> CitizensExport.export(list);
+            case PHOENIX_NPCS -> PhoenixNpcsExport.export(list);
             default -> new Output(t).fail("no NPCs");
         };
     }
@@ -190,6 +255,12 @@ public final class Copier {
                 if (o.target == Target.DECENT_HOLOGRAMS) CopyStore.prune(key, "DecentHolograms/holograms", o.files.keySet());
                 if (o.target == Target.DELUXE_MENUS) CopyStore.prune(key, "DeluxeMenus/gui_menus", o.files.keySet());
                 if (o.target == Target.ZMENU) CopyStore.prune(key, "zMenu/inventories", o.files.keySet());
+                if (o.target == Target.FANCY_NPCS) CopyStore.prune(key, "FancyHolograms", o.files.keySet(), name -> name.equals("holograms.yml"));
+                if (o.target == Target.PHOENIX_HOLOGRAMS) CopyStore.prune(key, "PhoenixHolograms/holograms", o.files.keySet(), name -> !name.startsWith("npc_"));
+                if (o.target == Target.PHOENIX_NPCS) {
+                    CopyStore.prune(key, "PhoenixNPCs/npcs", o.files.keySet());
+                    CopyStore.prune(key, "PhoenixHolograms/holograms", o.files.keySet(), name -> name.startsWith("npc_"));
+                }
                 CopyStore.write(key, o.files);
                 wrote = true;
             } catch (IOException e) {
@@ -198,7 +269,7 @@ public final class Copier {
             }
         }
         if (wrote) CopyStore.save(key, state);
-        return new Report(outputs, dir, null, wrote);
+        return new Report(outputs, dir, null, wrote, List.of());
     }
 
     public static MutableComponent describe(String what, Report report) {

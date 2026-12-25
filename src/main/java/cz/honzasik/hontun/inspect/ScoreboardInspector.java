@@ -1,13 +1,11 @@
 package cz.honzasik.hontun.inspect;
 
-import com.mojang.serialization.JsonOps;
 import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.copy.StyledText;
-import cz.honzasik.hontun.copy.format.MiniMessageWriter;
+import cz.honzasik.hontun.utils.PackGlyphs;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.numbers.BlankFormat;
@@ -25,9 +23,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class ScoreboardInspector {
@@ -89,6 +89,8 @@ public final class ScoreboardInspector {
             .append(" plugin=").append(plugin).append('\n');
 
         Component title = objective.getDisplayName();
+        boolean glyphsReady = PackGlyphs.ready(Raw.GLYPHS_MS);
+        Set<String> glyphs = new LinkedHashSet<>(PackGlyphs.names(title));
         block.add(Out.kv("Title", clickable(Raw.inert(title), title, "Title")));
         log.append("title mm=").append(mm(title)).append("\n  json=").append(json(title)).append('\n');
 
@@ -120,6 +122,9 @@ public final class ScoreboardInspector {
                 team.getColor().ifPresent(c -> hover.append(Out.kv("team color", Out.value(c.getSerializedName()))).append(Component.literal("\n")));
             }
             hover.append(Out.kv("number", Out.value(format(lineFormat) + (e.numberFormatOverride() != null ? " (this line)" : ""))));
+            Raw.glyphs(hover, text);
+            glyphs.addAll(PackGlyphs.names(text));
+            if (!(lineFormat instanceof BlankFormat)) glyphs.addAll(PackGlyphs.names(right));
 
             MutableComponent line = Out.muted(i + ". ").append(Raw.inert(text));
             if (!(lineFormat instanceof BlankFormat) && !right.getString().isEmpty()) line.append(Out.punct("  ")).append(Raw.inert(right));
@@ -144,6 +149,7 @@ public final class ScoreboardInspector {
             });
             block.add(Out.kv("Lines are made with", Out.value(sb.toString())));
         }
+        Raw.glyphs(block, log, glyphsReady, glyphs);
     }
 
     private static void others(Out.Block block, StringBuilder log, Scoreboard scoreboard, Objective sidebar) {
@@ -172,7 +178,7 @@ public final class ScoreboardInspector {
         if (rest.size() > 10) entry.child(Out.muted("and " + (rest.size() - 10) + " more (see the log)"));
     }
 
-    private static String plugin(Objective objective, Scoreboard scoreboard) {
+    public static String plugin(Objective objective, Scoreboard scoreboard) {
         String name = objective.getName();
         if (name.equals("TAB-Scoreboard")) return "TAB";
         if (FASTBOARD.matcher(name).matches()) return "the FastBoard library (used by many plugins)";

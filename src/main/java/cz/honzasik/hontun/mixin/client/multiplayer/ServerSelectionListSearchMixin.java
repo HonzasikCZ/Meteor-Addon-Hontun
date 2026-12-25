@@ -34,6 +34,7 @@ public abstract class ServerSelectionListSearchMixin extends ObjectSelectionList
 
     @Unique private ServerSelectionList.Entry hontun$prev;
     @Unique private long hontun$sig;
+    @Unique private int hontun$footer;
 
     protected ServerSelectionListSearchMixin(Minecraft minecraft, int width, int height, int y, int itemHeight) {
         super(minecraft, width, height, y, itemHeight);
@@ -53,6 +54,7 @@ public abstract class ServerSelectionListSearchMixin extends ObjectSelectionList
     private Collection<ServerSelectionList.Entry> hontun$filter(Collection<ServerSelectionList.Entry> entries) {
         ServerSearch search = ServerSearch.of(screen);
         if (search == null || !search.active()) return entries;
+        search.restart();
         List<ServerSelectionList.Entry> out = new ArrayList<>(entries.size());
         for (ServerSelectionList.Entry e : entries) {
             if (e instanceof ServerSelectionList.OnlineServerEntry online) {
@@ -73,7 +75,7 @@ public abstract class ServerSelectionListSearchMixin extends ObjectSelectionList
             if (selected == null || !children().contains(selected)) setSelected(null);
         }
         ServerSelectionList.Entry focused = getFocused();
-        if (focused != null && !children().contains(focused)) setFocused(null);
+        if (focused != null && !children().contains(focused)) setFocused(getSelected());
     }
 
     @WrapOperation(method = "updateNetworkServers", at = @At(value = "INVOKE",
@@ -97,12 +99,14 @@ public abstract class ServerSelectionListSearchMixin extends ObjectSelectionList
 
     @Override
     public boolean hontun$searchDirty() {
+        ServerSearch search = ServerSearch.of(screen);
         long h = 17L;
         for (ServerSelectionList.OnlineServerEntry online : onlineServers) {
             ServerData d = online.getServerData();
             h = h * 31L + System.identityHashCode(d.motd);
             h = h * 31L + d.state().ordinal();
             h = h * 31L + Objects.hashCode(d.name);
+            if (search != null) h = h * 31L + search.signature(d);
         }
         for (ServerSelectionList.NetworkServerEntry lan : networkServers) {
             h = h * 31L + Objects.hashCode(((NetworkServerEntryAccessor) lan).hontun$lan().getMotd());
@@ -174,6 +178,40 @@ public abstract class ServerSelectionListSearchMixin extends ObjectSelectionList
         if (oa >= 0 && ob >= 0) Collections.swap(onlineServers, oa, ob);
         swap(from, to);
         return true;
+    }
+
+    @Override
+    protected int contentHeight() {
+        return super.contentHeight() + hontun$footer;
+    }
+
+    @Override
+    public void hontun$footer(int height) {
+        if (hontun$footer == height) return;
+        hontun$footer = height;
+        refreshScrollAmount();
+    }
+
+    @Override
+    public int hontun$loadingData() {
+        ServerSearch search = ServerSearch.of(screen);
+        if (search == null) return 0;
+        int n = 0;
+        for (ServerSelectionList.OnlineServerEntry online : onlineServers) {
+            if (search.loading(online.getServerData())) n++;
+        }
+        return n;
+    }
+
+    @Override
+    public boolean hontun$reveal(ServerData data) {
+        for (ServerSelectionList.Entry e : children()) {
+            if (!(e instanceof ServerSelectionList.OnlineServerEntry online) || online.getServerData() != data) continue;
+            ((ServerSelectionList) (Object) this).setSelected(e);
+            scrollToEntry(e);
+            return true;
+        }
+        return false;
     }
 
     @Unique

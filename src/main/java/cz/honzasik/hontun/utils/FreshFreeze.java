@@ -171,8 +171,13 @@ public final class FreshFreeze {
                 m.minDistance = Math.min(m.minDistance, Math.sqrt(dx * dx + dz * dz));
                 int ccx = (int) Math.floor(m.x) >> 4, ccz = (int) Math.floor(m.z) >> 4;
                 if (Math.max(Math.abs(ccx - pcx), Math.abs(ccz - pcz)) > tickingChunks) m.outsideTicking = true;
-                for (Player o : others) {
-                    if (Math.max(Math.abs(o.getX() - m.x), Math.abs(o.getZ() - m.z)) < gate + 32.0) m.otherPlayerNear = true;
+                if (!m.otherPlayerNear) {
+                    for (Player o : others) {
+                        if (Math.max(Math.abs(o.getX() - m.x), Math.abs(o.getZ() - m.z)) < gate + 32.0) {
+                            m.otherPlayerNear = true;
+                            break;
+                        }
+                    }
                 }
                 if (!m.fresh && now - m.addedAt < 1000 && stillSince(now - STILL_MS) && Math.sqrt(dx * dx + dz * dz) <= trackLimit - 12.0) {
                     m.fresh = true;

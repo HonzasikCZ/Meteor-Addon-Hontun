@@ -1,6 +1,8 @@
 package cz.honzasik.hontun.mixin.network.channels;
 
+import cz.honzasik.hontun.bot.ScoutTask;
 import cz.honzasik.hontun.modules.ChannelFetcher;
+import cz.honzasik.hontun.utils.ChannelReader;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
@@ -19,6 +21,7 @@ public abstract class CustomPayloadCodecMixin {
         require = 1
     )
     private void hontun$capturePayload(FriendlyByteBuf input, CallbackInfoReturnable<CustomPacketPayload> cir) {
+        if (Thread.currentThread().getName().startsWith("Hontun-bot") && !ScoutTask.running()) return;
         int start = input.readerIndex();
         Identifier id;
         try {
@@ -35,7 +38,8 @@ public abstract class CustomPayloadCodecMixin {
 
         input.readerIndex(start);
 
-        ChannelFetcher.onRawPayload(id, data);
+        ChannelReader.redact(id.toString(), data, len);
+        ChannelFetcher.onRawPayload(id, data, len);
         cz.honzasik.hontun.utils.ChannelPayloads.record(id.toString(), data, len);
     }
 }

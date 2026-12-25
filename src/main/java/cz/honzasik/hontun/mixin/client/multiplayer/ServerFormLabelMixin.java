@@ -2,6 +2,7 @@ package cz.honzasik.hontun.mixin.client.multiplayer;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import cz.honzasik.hontun.gui.screen.server.PastedServer;
 import cz.honzasik.hontun.gui.widget.HontunServerForm;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
 import cz.honzasik.hontun.utils.HontunFont;
@@ -34,10 +35,16 @@ public abstract class ServerFormLabelMixin {
         return out;
     }
 
+    @Unique
+    private boolean hontun$pastedForm() {
+        return (Object) this instanceof PastedServer.Host host && host.hontun$pasted() != null;
+    }
+
     @WrapOperation(method = "extractRenderState", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;text(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)V"))
     private void hontun$label(GuiGraphicsExtractor g, Font font, Component text, int x, int y, int color, Operation<Void> op) {
-        if (!HontunTheme.restyleEnabled()) {
+        boolean plain = !HontunTheme.restyleEnabled();
+        if (plain && !hontun$pastedForm()) {
             op.call(g, font, text, x, y, color);
             return;
         }
@@ -48,6 +55,10 @@ public abstract class ServerFormLabelMixin {
             x = box.getX() + 1;
             y = box.getY() - HontunServerForm.LABEL_GAP;
         }
+        if (plain) {
+            op.call(g, font, text, x, y, color);
+            return;
+        }
         op.call(g, font, HontunFont.apply(text), x, y,
                 HontunTheme.terminal() ? TerminalWidgets.dim() : HontunTheme.argb(0xFF, HontunTheme.textDim()));
     }
@@ -55,13 +66,18 @@ public abstract class ServerFormLabelMixin {
     @WrapOperation(method = "extractRenderState", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;centeredText(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)V"))
     private void hontun$title(GuiGraphicsExtractor g, Font font, Component text, int x, int y, int color, Operation<Void> op) {
-        if (!HontunTheme.restyleEnabled()) {
+        boolean plain = !HontunTheme.restyleEnabled();
+        if (plain && !hontun$pastedForm()) {
             op.call(g, font, text, x, y, color);
             return;
         }
         hontun$labelIndex = 0;
         List<EditBox> fields = hontun$fields();
         if (!fields.isEmpty()) y = HontunServerForm.titleY(fields.get(0));
+        if (plain) {
+            op.call(g, font, text, x, y, color);
+            return;
+        }
         op.call(g, font, HontunFont.apply(text), x, y,
                 HontunTheme.terminal() ? TerminalWidgets.fg() : HontunTheme.argb(0xFF, HontunTheme.textLight()));
     }

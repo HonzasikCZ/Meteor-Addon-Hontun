@@ -134,6 +134,10 @@ public abstract class ClickStyle {
         return windowShadow(t) ? 2 : 0;
     }
 
+    public double foldBottom(HontunGuiTheme t, double top, double bottom) {
+        return Math.round(bottom) - Math.max(1, Math.round(t.scale(1)));
+    }
+
     public double windowAlpha(double raw, boolean light) {
         return light ? 0.7 + 0.3 * raw : raw;
     }
@@ -442,6 +446,13 @@ public abstract class ClickStyle {
 
     public double scrollbarWidth(HontunGuiTheme t) {
         return t.scale(6);
+    }
+
+    public void scrollbarThumb(WHontunView v, double[] out) {
+        out[0] = v.barX();
+        out[1] = v.barY();
+        out[2] = v.barWidth();
+        out[3] = v.barHeight();
     }
 
     public double popupOffset(HontunGuiTheme t) {

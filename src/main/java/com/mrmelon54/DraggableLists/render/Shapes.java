@@ -3,6 +3,7 @@ package com.mrmelon54.DraggableLists.render;
 import com.mrmelon54.DraggableLists.theme.CornerStyle;
 import com.mrmelon54.DraggableLists.theme.HontunBridge;
 import cz.honzasik.hontun.gui.render.RoundedGui;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 public final class Shapes {
@@ -85,15 +86,17 @@ public final class Shapes {
     public static void fill(GuiGraphicsExtractor g, int x, int y, Profile p, int argb) {
         if (p.width <= 0 || p.height <= 0) return;
 
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         if (p.straightFrom >= 0) {
-            g.fill(x, y + p.straightFrom, x + p.width, y + p.straightTo + 1, argb);
+            b.fill(x, y + p.straightFrom, x + p.width, y + p.straightTo + 1, argb);
         }
         for (int i = 0; i < p.height; i++) {
             if (i >= p.straightFrom && i <= p.straightTo && p.straightFrom >= 0) continue;
             int x0 = x + p.left[i];
             int x1 = x + p.width - p.right[i];
-            if (x1 > x0) g.fill(x0, y + i, x1, y + i + 1, argb);
+            if (x1 > x0) b.fill(x0, y + i, x1, y + i + 1, argb);
         }
+        b.flush();
     }
 
     public static void outline(GuiGraphicsExtractor g, int x, int y, int width, int height,
@@ -108,6 +111,7 @@ public final class Shapes {
         if (p.width <= 0 || p.height <= 0) return;
 
         int half = p.width / 2;
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         for (int i = 0; i < p.height; i++) {
             int l = p.left[i];
             int r = p.right[i];
@@ -122,12 +126,13 @@ public final class Shapes {
 
             int lx0 = x + l;
             int lx1 = Math.min(x + p.width - r, lx0 + leftRun);
-            if (lx1 > lx0) g.fill(lx0, y + i, lx1, y + i + 1, argb);
+            if (lx1 > lx0) b.fill(lx0, y + i, lx1, y + i + 1, argb);
 
             int rx1 = x + p.width - r;
             int rx0 = Math.max(x + l, rx1 - rightRun);
-            if (rx1 > rx0) g.fill(rx0, y + i, rx1, y + i + 1, argb);
+            if (rx1 > rx0) b.fill(rx0, y + i, rx1, y + i + 1, argb);
         }
+        b.flush();
     }
 
     public static void shadow(GuiGraphicsExtractor g, int x, int y, int width, int height,

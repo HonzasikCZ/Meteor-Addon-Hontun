@@ -1,6 +1,7 @@
 package cz.honzasik.hontun.gui.theme.widgets.container;
 
 import cz.honzasik.hontun.gui.api.animation.Direction;
+import cz.honzasik.hontun.gui.render.HontunRenderer;
 import cz.honzasik.hontun.gui.render.route.Routers;
 import cz.honzasik.hontun.gui.screen.HontunModulesScreen;
 import cz.honzasik.hontun.gui.theme.HontunGuiTheme;
@@ -172,12 +173,7 @@ public class WHontunWindow extends WWindow implements HontunWidget {
             double margin = style.chromeMargin(theme());
             double windowHeight = Math.max(contentHeight * progress, 0);
 
-            double left = Math.floor(x - margin);
-            double top = Math.floor(y - margin);
-            double right = Math.ceil(x + width + margin);
-            double bottom = Math.ceil(y + header.height + windowHeight + margin);
-
-            renderer.scissorStart(left, top, right - left, bottom - top);
+            clip(renderer, margin, Math.ceil(y + header.height + windowHeight + margin));
         }
 
         boolean toReturn = super.render(renderer, mouseX, mouseY, delta);
@@ -191,8 +187,29 @@ public class WHontunWindow extends WWindow implements HontunWidget {
 
     @Override
     protected void renderWidget(WWidget widget, GuiRenderer renderer, double mouseX, double mouseY, double delta) {
-        if (expanded || animation.isRunning() || widget instanceof WHeader)
+        boolean isAnimating = animation.isRunning();
+        if (!expanded && !isAnimating && !(widget instanceof WHeader)) return;
+
+        ClickStyle style = style();
+        if (!isAnimating || widget instanceof WHeader || style.pipeline() == Pipeline.PIXEL) {
             widget.render(renderer, mouseX, mouseY, delta);
+            return;
+        }
+
+        double fold = y + header.height;
+        double bottom = style.foldBottom(theme(), fold, fold + (height - header.height) * animation.getProgress());
+        if (bottom - fold < 1) return;
+
+        clip(renderer, style.chromeMargin(theme()), bottom);
+        widget.render(renderer, mouseX, mouseY, delta);
+        renderer.scissorEnd();
+    }
+
+    private void clip(GuiRenderer renderer, double margin, double bottom) {
+        double left = Math.floor(x - margin);
+        double top = Math.floor(y - margin);
+        double right = Math.ceil(x + width + margin);
+        HontunRenderer.get().clipStart(renderer, left, top, right, bottom);
     }
 
     @Override

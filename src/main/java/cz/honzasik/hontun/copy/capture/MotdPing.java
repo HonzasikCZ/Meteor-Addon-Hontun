@@ -76,6 +76,7 @@ public final class MotdPing {
             return new Result(null, reason(t));
         }
         CompletableFuture<Component> motd = new CompletableFuture<>();
+        for (int i = 0; i < 200 && connection.isConnecting(); i++) Thread.sleep(5L);
         try {
             connection.initiateServerboundStatusConnection(address.getHost(), address.getPort(), new Listener(connection, motd));
             connection.send(ServerboundStatusRequestPacket.INSTANCE);

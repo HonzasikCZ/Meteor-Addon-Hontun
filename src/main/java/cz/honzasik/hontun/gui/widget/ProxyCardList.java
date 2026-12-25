@@ -1,5 +1,6 @@
 package cz.honzasik.hontun.gui.widget;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import cz.honzasik.hontun.utils.HontunFont;
 import cz.honzasik.hontun.utils.HontunTheme;
 import meteordevelopment.meteorclient.systems.proxies.Proxy;
@@ -37,13 +38,6 @@ public class ProxyCardList extends ObjectSelectionList<ProxyCardList.ProxyEntry>
     }
 
     @Override protected void extractListSeparators(GuiGraphicsExtractor g) {}
-
-    @Override
-    protected void extractScrollbar(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        if (!HontunTheme.modern() || !scrollable()) { super.extractScrollbar(g, mouseX, mouseY); return; }
-        HontunShapes.scrollbar(g, scrollBarX(), getY(), getBottom(), scrollbarWidth(),
-                scrollBarY(), scrollerHeight());
-    }
 
     @Override
     protected void extractSelection(GuiGraphicsExtractor g, ProxyEntry e, int outlineColor) {
@@ -177,6 +171,7 @@ public class ProxyCardList extends ObjectSelectionList<ProxyCardList.ProxyEntry>
 
         @Override
         public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+            if (e.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
             int bx = delX(), by = delY();
             if (e.x() >= bx && e.x() < bx + DEL && e.y() >= by && e.y() < by + DEL) {
                 onDelete.accept(proxy);

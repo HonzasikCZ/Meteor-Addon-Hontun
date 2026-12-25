@@ -22,6 +22,10 @@ import java.util.function.IntPredicate;
 public class HontunTextBox extends EditBox {
     public enum Kind { PLAIN, SEARCH, FIELD }
 
+    public interface Scrolled {
+        int hontun$displayPos();
+    }
+
     private static final Identifier VANILLA = Identifier.withDefaultNamespace("widget/text_field");
     private static final Identifier VANILLA_FOCUSED = Identifier.withDefaultNamespace("widget/text_field_highlighted");
 
@@ -57,9 +61,17 @@ public class HontunTextBox extends EditBox {
         this.boxH = h;
         setBordered(false);
         setMaxLength(128);
-        addFormatter((s, off) -> (HontunFont.active() && !masked)
-                ? HontunFont.apply(Component.literal(s)).getVisualOrderText()
-                : null);
+        addFormatter((s, off) -> {
+            FormattedCharSequence own = masked ? null : format(s, off);
+            if (own != null) return own;
+            return HontunFont.active() && !masked
+                    ? HontunFont.apply(Component.literal(s)).getVisualOrderText()
+                    : null;
+        });
+    }
+
+    protected FormattedCharSequence format(String part, int offset) {
+        return null;
     }
 
     private static int leftPad(Kind kind) {
@@ -107,6 +119,8 @@ public class HontunTextBox extends EditBox {
                 HontunTheme.terminal() ? Style.EMPTY.withFont(HontunFont.MONO) : Style.EMPTY));
         return this;
     }
+
+    public boolean isMasked() { return masked; }
 
     @Override
     public boolean isFocused() {
@@ -232,7 +246,7 @@ public class HontunTextBox extends EditBox {
     private void drawSmogCaret(GuiGraphicsExtractor g) {
         String v = getValue();
         int pos = Math.min(getCursorPosition(), v.length());
-        String head = v.substring(0, pos);
+        String head = v.substring(Math.min(((Scrolled) this).hontun$displayPos(), pos), pos);
         int w = masked
                 ? font.width("*".repeat(head.length()))
                 : font.width(HontunFont.apply(Component.literal(head)));
@@ -330,17 +344,19 @@ public class HontunTextBox extends EditBox {
         int bx = boxX(), by = boxY();
         int cut = 4;
 
-        if (focused) HontunShapes.glow(g, bx, by, boxW, boxH, cut, HontunTheme.accent(), 2, 0x50);
-        HontunShapes.fillClipped(g, bx, by, boxW, boxH, cut, cut,
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        if (focused) HontunShapes.glow(b, bx, by, boxW, boxH, cut, HontunTheme.accent(), 2, 0x50);
+        HontunShapes.fillClipped(b, bx, by, boxW, boxH, cut, cut,
                 HontunTheme.argb(0xF0, focused ? HontunTheme.surface1() : HontunTheme.crust()));
-        HontunShapes.outlineClipped(g, bx, by, boxW, boxH, cut, cut,
+        HontunShapes.outlineClipped(b, bx, by, boxW, boxH, cut, cut,
                 focused ? HontunTheme.argb(0xFF, HontunTheme.accent())
                         : HontunTheme.argb(hovered ? 0xA0 : 0x70, HontunTheme.overlay0()));
 
         if (kind != Kind.FIELD) {
-            HontunIcons.draw(g, glyphId(), bx + 6, by + boxH / 2 - 4,
+            HontunIcons.draw(b, glyphId(), bx + 6, by + boxH / 2 - 4, 1,
                     HontunTheme.argb(0xFF, focused ? HontunTheme.accentHi() : HontunTheme.textDim()));
         }
+        b.flush();
     }
 
     public static boolean themedBox(GuiGraphicsExtractor g, int x, int y, int w, int h,
@@ -361,12 +377,14 @@ public class HontunTextBox extends EditBox {
         }
         if (HontunTheme.modern2()) {
             int cut = 4;
-            if (focused) HontunShapes.glow(g, x, y, w, h, cut, HontunTheme.accent(), 2, 0x50);
-            HontunShapes.fillClipped(g, x, y, w, h, cut, cut,
+            HontunShapes.Batch b = new HontunShapes.Batch(g);
+            if (focused) HontunShapes.glow(b, x, y, w, h, cut, HontunTheme.accent(), 2, 0x50);
+            HontunShapes.fillClipped(b, x, y, w, h, cut, cut,
                     HontunTheme.argb(0xF0, focused ? HontunTheme.surface1() : HontunTheme.crust()));
-            HontunShapes.outlineClipped(g, x, y, w, h, cut, cut,
+            HontunShapes.outlineClipped(b, x, y, w, h, cut, cut,
                     focused ? HontunTheme.argb(0xFF, HontunTheme.accent())
                             : HontunTheme.argb(Math.min(dim, hovered ? 0xA0 : 0x70), HontunTheme.overlay0()));
+            b.flush();
             return true;
         }
         int fill = focused ? HontunTheme.surface2() : (hovered ? HontunTheme.surface1() : HontunTheme.surface0());
@@ -381,12 +399,14 @@ public class HontunTextBox extends EditBox {
     }
 
     private void drawMagnifier(GuiGraphicsExtractor g, int x, int y, int argb) {
-        g.fill(x + 1, y, x + 5, y + 1, argb);
-        g.fill(x + 1, y + 5, x + 5, y + 6, argb);
-        g.fill(x, y + 1, x + 1, y + 5, argb);
-        g.fill(x + 5, y + 1, x + 6, y + 5, argb);
-        g.fill(x + 5, y + 5, x + 6, y + 6, argb);
-        g.fill(x + 6, y + 6, x + 8, y + 8, argb);
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
+        b.fill(x + 1, y, x + 5, y + 1, argb);
+        b.fill(x + 1, y + 5, x + 5, y + 6, argb);
+        b.fill(x, y + 1, x + 1, y + 5, argb);
+        b.fill(x + 5, y + 1, x + 6, y + 5, argb);
+        b.fill(x + 5, y + 5, x + 6, y + 6, argb);
+        b.fill(x + 6, y + 6, x + 8, y + 8, argb);
+        b.flush();
     }
 
     private void drawClear(GuiGraphicsExtractor g, int mouseX, int mouseY) {

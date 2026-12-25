@@ -6,10 +6,12 @@ import com.google.gson.reflect.TypeToken;
 import cz.honzasik.hontun.Hontun;
 import net.fabricmc.loader.api.FabricLoader;
 
+import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -87,6 +89,7 @@ public final class ChannelPresets {
                 }
             } catch (Throwable t) {
                 Hontun.LOG.warn("[Hontun] Could not read {}: {}", file, t.toString());
+                keepUnreadable(file);
             }
         }
         seed();
@@ -100,6 +103,7 @@ public final class ChannelPresets {
         added |= putIfAbsent(new Preset("minelogin-auth", "Bypasses mineLogin 1.10.0 bridge-side auth (movement, blindness). Proxy still blocks commands", "ml", "sa", ChannelSender.Format.Cory, "[\"pl.minecodes.login.protocol.packet.SuccessAuthenticationPacket\",\"{self}\"]"));
         added |= putIfAbsent(new Preset("minelogin-captcha", "Removes mineLogin captcha map from inventory on the backend", "ml", "cc", ChannelSender.Format.Cory, "[\"pl.minecodes.login.protocol.packet.CaptchaClosePacket\",\"{self}\"]"));
         added |= putIfAbsent(new Preset("minelogin-2fa", "Removes mineLogin 2FA map from inventory on the backend", "ml", "vc", ChannelSender.Format.Cory, "[\"pl.minecodes.login.protocol.packet.VerificationClosePacket\",\"{self}\"]"));
+
         if (added) save();
     }
 
@@ -110,11 +114,21 @@ public final class ChannelPresets {
         return true;
     }
 
+    private static void keepUnreadable(Path file) {
+        try {
+            Files.copy(file, file.resolveSibling("channel-presets.broken.json"), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            Hontun.LOG.warn("[Hontun] Could not back up {}: {}", file, e.toString());
+        }
+    }
+
     private void save() {
         Path file = file();
+        Path tmp = file.resolveSibling("channel-presets.json.tmp");
         try {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(new ArrayList<>(presets.values()), LIST_TYPE), StandardCharsets.UTF_8);
+            Files.writeString(tmp, GSON.toJson(new ArrayList<>(presets.values()), LIST_TYPE), StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
         } catch (Throwable t) {
             Hontun.LOG.warn("[Hontun] Could not save {}: {}", file, t.toString());
         }

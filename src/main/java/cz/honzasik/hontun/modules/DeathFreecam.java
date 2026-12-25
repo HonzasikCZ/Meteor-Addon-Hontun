@@ -92,7 +92,7 @@ public class DeathFreecam extends Module {
     private boolean sprintState;
 
     public DeathFreecam() {
-        super(Hontun.CATEGORY, "DeathFreecam", "After you die, fly a free camera around instead of being stuck on the death screen: adds a Freecam button to the death screen, marks where you died, and brings you back with a key.");
+        super(Hontun.CATEGORY, "DeathFreecam", "Adds a Freecam button to the death screen and marks where you died.");
     }
 
     @Override
@@ -227,6 +227,7 @@ public class DeathFreecam extends Module {
             inFreecam = false;
             wasDead = false;
             deathScreen = null;
+            autoFor = null;
             return;
         }
         boolean deadNow = mc.player.isDeadOrDying();
@@ -243,6 +244,8 @@ public class DeathFreecam extends Module {
                 inFreecam = false;
             }
             if (!waypoint.get()) hasDeath = false;
+            deathScreen = null;
+            autoFor = null;
         }
         wasDead = deadNow;
         if (hasDeath && !deadNow && waypoint.get() && deathDim != null && mc.level.dimension().equals(deathDim)) {

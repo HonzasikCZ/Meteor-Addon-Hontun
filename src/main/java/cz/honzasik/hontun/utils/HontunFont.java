@@ -11,6 +11,8 @@ public final class HontunFont {
     private static final FontDescription SMOG_FONT = new FontDescription.Resource(SMOG);
     private static final Identifier MONO_ID = Identifier.fromNamespaceAndPath("hontun", "mono");
     public static final FontDescription MONO = new FontDescription.Resource(MONO_ID);
+    private static final Style SMOG_STYLE = Style.EMPTY.withFont(SMOG_FONT);
+    private static final Style MONO_STYLE = Style.EMPTY.withFont(MONO);
 
     private HontunFont() {}
 
@@ -22,16 +24,19 @@ public final class HontunFont {
         return HontunTheme.terminal() ? MONO : SMOG_FONT;
     }
 
+    public static Style style() {
+        return HontunTheme.terminal() ? MONO_STYLE : SMOG_STYLE;
+    }
+
     public static MutableComponent text(String s) {
         MutableComponent c = Component.literal(s == null ? "" : s);
-        if (!active()) return c;
-        FontDescription f = current();
-        return c.withStyle(st -> st.withFont(f));
+        return active() ? c.setStyle(style()) : c;
     }
 
     public static Component apply(Component c) {
         if (c == null || !active()) return c;
         FontDescription f = current();
+        if (f.equals(c.getStyle().getFont())) return c;
         return c.copy().withStyle((Style st) -> st.withFont(f));
     }
 }

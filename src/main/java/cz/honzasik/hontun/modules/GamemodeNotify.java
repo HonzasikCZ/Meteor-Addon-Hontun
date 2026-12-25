@@ -50,6 +50,7 @@ public class GamemodeNotify extends Module {
 
     private static final long COOLDOWN_MS = 500L;
     private static final int MAX_PER_PACKET = 16;
+    private static final int MAX_REMEMBERED = 256;
     private final Map<UUID, Long> lastAlert = new ConcurrentHashMap<>();
 
     public GamemodeNotify() {
@@ -65,37 +66,41 @@ public class GamemodeNotify extends Module {
     public void onPacket(PacketEvent.Receive event) {
         if (!Utils.canUpdate()) return;
         if (!(event.packet instanceof ClientboundPlayerInfoUpdatePacket packet)) return;
-        if (!packet.actions().contains(Action.UPDATE_GAME_MODE)) return;
+        if (!packet.actions().contains(Action.UPDATE_GAME_MODE) || packet.actions().contains(Action.ADD_PLAYER)) return;
 
         ClientPacketListener conn = Minecraft.getInstance().getConnection();
         if (conn == null) return;
 
         long now = System.currentTimeMillis();
+        if (lastAlert.size() > MAX_REMEMBERED) lastAlert.values().removeIf(at -> now - at >= COOLDOWN_MS);
         int done = 0;
 
         for (Entry entry : packet.entries()) {
             if (done >= MAX_PER_PACKET) break;
 
-            if (packet.newEntries().contains(entry)) continue;
-
             GameType mode = entry.gameMode();
             if (mode == null) continue;
 
             UUID id = entry.profileId();
+            PlayerInfo known = conn.getPlayerInfo(id);
+            if (known != null && known.getGameMode() == mode) continue;
             Long last = lastAlert.get(id);
             if (last != null && now - last < COOLDOWN_MS) continue;
             lastAlert.put(id, now);
             done++;
 
-            String name = resolveName(conn, entry);
+            String name = resolveName(known, entry);
+            GameType before = known == null ? null : known.getGameMode();
 
             if (message.get()) {
-                info("%s has switched to %s mode!", name, mode.getName());
+                if (before == null) info("%s has switched to %s mode!", name, mode.getName());
+                else info("%s has switched %s → %s", name, before.getShortDisplayName().getString(), mode.getShortDisplayName().getString());
             }
             if (notification.get()) {
                 Component title = Component.literal("Gamemode Notifier")
                         .withStyle(important.get() ? ChatFormatting.RED : ChatFormatting.WHITE);
-                Component body = Component.literal(name + ": ").append(mode.getLongDisplayName());
+                Component body = before == null ? Component.literal(name + ": ").append(mode.getLongDisplayName())
+                        : Component.literal(name + ": ").append(before.getShortDisplayName()).append(" → ").append(mode.getShortDisplayName());
                 Minecraft.getInstance().execute(() -> SystemToast.add(
                         Minecraft.getInstance().gui.toastManager(),
                         SystemToast.SystemToastId.NARRATOR_TOGGLE,
@@ -104,8 +109,7 @@ public class GamemodeNotify extends Module {
         }
     }
 
-    private static String resolveName(ClientPacketListener conn, Entry entry) {
-        PlayerInfo info = conn.getPlayerInfo(entry.profileId());
+    private static String resolveName(PlayerInfo info, Entry entry) {
         if (info != null) return info.getProfile().name();
         if (entry.profile() != null) return entry.profile().name();
         return entry.profileId().toString();

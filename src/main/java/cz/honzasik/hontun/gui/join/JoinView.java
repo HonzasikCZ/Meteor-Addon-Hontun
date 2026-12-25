@@ -138,6 +138,7 @@ public final class JoinView {
         if (mode == Mode.CONNECT) s.cancelRect = JoinCardView.cancel(w, h);
 
         JoinCardView.render(g, s);
+        s.view = null;
     }
 
     private static void trackPack(JoinState s, long now, float dt) {

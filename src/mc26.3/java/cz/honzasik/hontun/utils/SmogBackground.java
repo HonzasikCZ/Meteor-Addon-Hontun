@@ -2,6 +2,7 @@ package cz.honzasik.hontun.utils;
 
 import com.mojang.blaze3d.platform.Window;
 import cz.honzasik.hontun.gui.render.RoundedGui;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import org.lwjgl.sdl.SDLMouse;
@@ -144,12 +145,14 @@ public final class SmogBackground {
     }
 
     private static void legacy(GuiGraphicsExtractor g, int width, int height, float dt, RoundedPalette p) {
+        HontunShapes.Batch b = new HontunShapes.Batch(g);
         for (Dot d : DOTS) {
             d.update(width, height, dt);
             int alpha = (int) (d.alpha * d.glow);
             int s = d.layer == 2 ? 2 : 1;
-            g.fill((int) d.sx, (int) d.sy, (int) d.sx + s, (int) d.sy + s, argb(alpha, p.dot(d.layer)));
+            b.fill((int) d.sx, (int) d.sy, (int) d.sx + s, (int) d.sy + s, argb(alpha, p.dot(d.layer)));
         }
+        b.flush();
     }
 
     private static float sin(float v) { return (float) Math.sin(v); }

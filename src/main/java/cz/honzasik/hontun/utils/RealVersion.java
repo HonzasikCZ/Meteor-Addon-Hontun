@@ -45,6 +45,7 @@ public final class RealVersion {
         public boolean configFinished;
         public boolean brandInConfig;
         public boolean brandInPlay;
+        public boolean fromScratch;
         public final Map<String, List<String>> registries = new HashMap<>();
         public int overworldMinY = Integer.MIN_VALUE;
         public int overworldHeight = Integer.MIN_VALUE;
@@ -69,6 +70,7 @@ public final class RealVersion {
         public String pingName;
         public String pingSeen;
         public int pingProtocol = -1;
+        public String queryVersion;
     }
 
     public record Result(String text, String range, String method, boolean translated, int lo, int hi, List<String> notes) {}
@@ -91,25 +93,30 @@ public final class RealVersion {
 
     private record Rule(int lo, int hi, String method, String why, boolean exclude) {}
 
+    private record Claim(String method, String name, int[] range, String why, String signal, boolean proxy) {}
+
     public static final String TAGS = "tags";
     public static final String REGISTRIES = "registries";
     public static final String JOIN = "join packets";
     public static final String CORE = "core pack";
     public static final String VIA = "ViaVersion details";
     public static final String PING = "ping";
+    public static final String QUERY = "query";
     public static final String VFP = "ViaFabricPlus";
     public static final String OVERWORLD = "overworld";
-    public static final List<String> SOURCES = List.of(CORE, VIA, VFP, PING, TAGS, REGISTRIES, OVERWORLD, JOIN);
+    public static final List<String> SOURCES = List.of(CORE, VIA, VFP, QUERY, PING, TAGS, REGISTRIES, OVERWORLD, JOIN);
 
     private static final String RESOURCE = "/assets/hontun/realversion.txt";
     private static final Set<String> CONTENT = Set.of("block", "item", "entity_type", "fluid");
     private static final Set<String> TAB_INIT = Set.of("ADD_PLAYER", "INITIALIZE_CHAT", "UPDATE_GAME_MODE", "UPDATE_LISTED", "UPDATE_LATENCY", "UPDATE_DISPLAY_NAME");
     private static final Pattern UUID_NAME = Pattern.compile("^(?:[a-z0-9_.-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+    private static final String FROM_SCRATCH = "not used, a server written from scratch makes these up";
     private static final Pattern PING_VERSION = Pattern.compile("^(?:\\S+ )?(\\d+\\.\\d+(?:\\.\\d+)?)$");
-    private static final Pattern VERSION_SPAN = Pattern.compile("^(\\d+(?:\\.\\d+)+)(?:\\.x)?(?:-(\\d+(?:\\.\\d+)+)(?:\\.x)?)?$");
+    private static final Pattern VERSION_SPAN = Pattern.compile("^(\\d+(?:\\.\\d+){1,8})(?:\\.x)?(?:-(\\d+(?:\\.\\d+){1,8})(?:\\.x)?)?$");
     private static final String VIA_SERVER = "vv:server_details";
     private static final String VIA_APP = "vv:app_details";
-    private static final List<String> METHOD_ORDER = List.of(CORE, VIA, TAGS, REGISTRIES, JOIN, PING);
+    private static final String VIA_PROXY = "vv:proxy_details";
+    private static final List<String> METHOD_ORDER = List.of(CORE, VIA, TAGS, REGISTRIES, JOIN, QUERY, PING);
 
     private static volatile Data data;
     private static volatile boolean loadFailed;
@@ -277,8 +284,9 @@ public final class RealVersion {
 
     private static Result compute(Snapshot s, Trace t) {
         Data d = data();
-        if (d == null || s == null) {
-            if (t != null) t.missing = d == null ? "the version table did not load" : "nothing captured yet";
+        boolean limboWorld = s != null && s.configFinished && !s.featuresSeen && !s.knownPacksReceived;
+        if (d == null || s == null || limboWorld) {
+            if (t != null) t.missing = d == null ? "the version table did not load" : limboWorld ? "a limbo world, it makes its packets up for your version" : "nothing captured yet";
             return null;
         }
         if (t != null) {
@@ -291,6 +299,7 @@ public final class RealVersion {
         List<String> notes = new ArrayList<>();
 
         boolean via = s.knownPacksReceived && s.knownPacksEmpty;
+        boolean madeUpTags = s.vfpProtocol > 0 && s.vfpProtocol != s.clientProtocol;
         boolean legacy = s.syntheticCommands || (via && s.tagsFirst);
 
         if (s.syntheticCommands) hard.add(at(d, null, "1.12.2", JOIN, "ViaVersion's placeholder command tree (backend 1.12.2 or older)"));
@@ -350,7 +359,7 @@ public final class RealVersion {
         }
 
         Tags tags = s.tags;
-        boolean tagsUsable = tags != null && !legacy;
+        boolean tagsUsable = tags != null && !legacy && !madeUpTags;
         int hostCount = -1;
         if (tagsUsable && via && !s.playTags) {
             Set<String> hosts = new HashSet<>();
@@ -391,6 +400,7 @@ public final class RealVersion {
         if (t != null) {
             if (tags == null) t.tagState = "no tags received yet";
             else if (legacy) t.tagState = "not used, ViaVersion makes them up for a 1.12.2 or older backend";
+            else if (madeUpTags) t.tagState = "not used, ViaFabricPlus adds the tags of your own version";
             else if (!tagsUsable) t.tagState = "not used, ViaVersion's configuration tags are nearly empty (" + hostCount + " marker tags filled)";
         }
 
@@ -441,7 +451,13 @@ public final class RealVersion {
                 }
             }
         }
-        if (legacy && !s.advancementsOrRecipes && s.sinceLoginMs >= 5000) soft.add(at(d, null, "1.11.2", JOIN, "no advancements or recipe book"));
+        int pingAt = pingIndex(d, s);
+        if (legacy && !s.advancementsOrRecipes && s.sinceLoginMs >= 5000 && pingAt < indexOf(d, "1.12")) soft.add(at(d, null, "1.11.2", JOIN, "no advancements or recipe book"));
+        if (s.fromScratch) {
+            hard.clear();
+            soft.clear();
+            if (t != null) t.tagState = FROM_SCRATCH;
+        }
 
         int n = top + 1;
         List<Rule> unique = new ArrayList<>();
@@ -516,12 +532,14 @@ public final class RealVersion {
 
         String core = core(s.corePack);
         boolean viaBackend = s.vvProtocol > 0 && (VIA_SERVER.equals(s.vvChannel) || VIA_APP.equals(s.vvChannel));
-        String viaName = s.vvName != null ? s.vvName : "protocol " + s.vvProtocol;
+        List<Claim> claims = new ArrayList<>();
+        if (core != null) claims.add(new Claim(CORE, core, spec(d, core), "core pack " + s.corePack, "minecraft:core " + s.corePack, false));
+        if (viaBackend) claims.add(via(d, s.vvChannel, s.vvProtocol, s.vvName));
+        if (s.proxyVvProtocol > 0) claims.add(via(d, VIA_PROXY, s.proxyVvProtocol, s.proxyVvName));
         String disagree = null;
         String pinned = null;
-        int backendProto = -1;
-        if (viaBackend && s.vvProtocol > 0) backendProto = s.vvProtocol;
-        else if (core != null) { int[] cr = spec(d, core); if (cr != null) backendProto = d.protocols()[cr[0]]; }
+        int backendProto = viaBackend ? s.vvProtocol
+                : core != null && claims.getFirst().range() != null ? d.protocols()[claims.getFirst().range()[0]] : s.proxyVvProtocol;
         boolean viaTranslated = vfp || (backendProto > 0 && s.clientProtocol > 0 && backendProto != s.clientProtocol);
         boolean[] exactMask;
         if (viaTranslated) {
@@ -531,15 +549,10 @@ public final class RealVersion {
             exactMask = hardMask.clone();
         }
         Set<String> exactBy = new LinkedHashSet<>();
-        for (int k = 0; k < 2; k++) {
-            boolean isCore = k == 0;
-            if (isCore ? core == null : !viaBackend) continue;
-            String method = isCore ? CORE : VIA;
-            String name = isCore ? core : viaName;
-            String why = isCore ? "core pack " + s.corePack : s.vvChannel + " says " + viaName;
-            String signal = isCore ? "minecraft:core " + s.corePack : s.vvChannel + " says " + viaName + (s.vvName != null ? " (protocol " + s.vvProtocol + ")" : "");
-            int[] r = isCore ? spec(d, core) : s.vvName != null ? spec(d, s.vvName) : null;
-            if (r == null && !isCore) r = protocolRange(d, s.vvProtocol);
+        for (Claim c : claims) {
+            String method = c.method(), name = c.name(), why = c.why(), signal = c.signal();
+            int[] r = c.range();
+            if (c.proxy() && viaTranslated && exactBy.isEmpty()) exactMask = untranslated(n, unique, vfp, target);
             String implied = r != null ? rangeText(d, r[0], r[1]) : name;
             boolean[] before = t == null ? null : exactMask.clone();
             if (r != null) {
@@ -550,10 +563,10 @@ public final class RealVersion {
                 }
             } else if (pinned != null && pinned.equals(name)) {
                 exactBy.add(method);
-                if (t != null) t.fix(new Evidence(method, signal, List.of(), implied, false, Fate.AGREES, "agrees with the core pack"));
+                if (t != null) t.fix(new Evidence(method, signal, List.of(), implied, false, Fate.AGREES, exactBy.contains(CORE) ? "agrees with the core pack" : "confirms it"));
                 continue;
             } else {
-                int side = outside(d, isCore ? core : s.vvName);
+                int side = outside(d, name);
                 int edge = side > 0 ? top : side < 0 ? 0 : -1;
                 if (edge >= 0 && pinned == null && exactBy.isEmpty() && exactMask[edge]) {
                     Arrays.fill(exactMask, false);
@@ -568,10 +581,10 @@ public final class RealVersion {
                     continue;
                 }
             }
-            if (disagree == null) disagree = (isCore ? "core pack says " : "ViaVersion says ") + name;
+            if (disagree == null && (!c.proxy() || exactBy.isEmpty())) disagree = (method.equals(CORE) ? "core pack says " : c.proxy() ? "ViaVersion on the proxy says " : "ViaVersion says ") + name;
             notes.add("not used: " + why + " (evidence says " + maskText(d, exactMask) + ")");
             if (t != null) t.fix(new Evidence(method, signal, List.of(), implied, false, Fate.IGNORED,
-                    r == null && outside(d, isCore ? core : s.vvName) == 0 ? "ignored, not in the version table" : "ignored, the evidence says " + maskText(d, exactMask)));
+                    r == null && outside(d, name) == 0 ? "ignored, not in the version table" : "ignored, the evidence says " + maskText(d, exactMask)));
         }
         if (!exactBy.isEmpty()) {
             mask = exactMask;
@@ -589,29 +602,25 @@ public final class RealVersion {
         if (t != null) {
             t.exactBy = exactBy.isEmpty() ? null : exactBy.contains(CORE) ? CORE : VIA;
             t.disagree = disagree;
-            t.ping(mask, lo, hi, pinned);
+        }
+        boolean named = false;
+        for (String by : List.of(QUERY, PING)) {
+            int at = by.equals(PING) ? pingAt : plainIndex(d, s.queryVersion);
+            if (t != null) t.named(by, mask, lo, hi, pinned);
+            if (at < 0 || pinned != null || lo >= hi || !mask[at]) continue;
+            boolean hidden = opened && (target == null || at > target[1]);
+            Arrays.fill(mask, false);
+            mask[at] = true;
+            lo = at;
+            hi = at;
+            if (hidden && exactBy.isEmpty()) credited.clear();
+            credited.add(by);
+            named = true;
+            if (t != null) t.stages.add(new Stage(by, d.names[at]));
         }
         if (lo < 0) {
             if (t != null) t.missing = "the signals leave no version possible";
             return null;
-        }
-        boolean pingUsed = false;
-        if (s.pingName != null && pinned == null && lo < hi) {
-            Matcher m = PING_VERSION.matcher(s.pingName.trim());
-            if (m.matches()) {
-                int p = indexOf(d, m.group(1));
-                if (p >= 0 && mask[p]) {
-                    boolean hidden = opened && (target == null || p > target[1]);
-                    Arrays.fill(mask, false);
-                    mask[p] = true;
-                    lo = p;
-                    hi = p;
-                    if (hidden && exactBy.isEmpty()) credited.clear();
-                    credited.add(PING);
-                    pingUsed = true;
-                    if (t != null) t.stages.add(new Stage(PING, d.names[p]));
-                }
-            }
         }
         if (lo == 0 && hi == top && pinned == null) {
             if (!opened) {
@@ -639,7 +648,7 @@ public final class RealVersion {
             if (r != null) client = r[1];
         }
         boolean translated = vfp || pinned != null || (client >= 0 && !mask[client]);
-        boolean loose = exactBy.isEmpty() && !credited.contains(PING);
+        boolean loose = exactBy.isEmpty() && !named;
         String range = pinned != null ? pinned : openText(d, mask, loose);
         StringBuilder text = new StringBuilder(range).append(" (").append(method);
         if (vfp) text.append(", through ViaFabricPlus ").append(vfpLabel);
@@ -648,19 +657,49 @@ public final class RealVersion {
         text.append(')');
         if (t != null) {
             t.through = vfp ? VFP + " " + vfpLabel : translated ? "ViaVersion" : null;
-            t.confidence = confidence(t, !exactBy.isEmpty(), disagree, opened, pingUsed);
+            t.confidence = confidence(t, !exactBy.isEmpty(), disagree, opened, named);
         }
         return new Result(text.toString(), range, method, translated, lo, hi, List.copyOf(notes));
     }
 
-    private static String confidence(Trace t, boolean exact, String disagree, boolean opened, boolean pingUsed) {
+    private static Claim via(Data d, String channel, int protocol, String said) {
+        String name = said != null ? said : "protocol " + protocol;
+        int[] range = protocolRange(d, protocol);
+        if (range == null && said != null) range = spec(d, said);
+        return new Claim(VIA, name, range, channel + " says " + name, channel + " says " + name + (said != null ? " (protocol " + protocol + ")" : ""), channel.equals(VIA_PROXY));
+    }
+
+    private static boolean[] untranslated(int n, List<Rule> rules, boolean vfp, int[] target) {
+        List<Rule> kept = new ArrayList<>();
+        for (Rule r : rules) {
+            if (r.method.equals(JOIN)) kept.add(r);
+            else if (r.method.equals(REGISTRIES)) kept.add(new Rule(0, r.hi, r.method, r.why, false));
+        }
+        boolean[] mask = run(n, kept, List.of(), Set.of(), new HashSet<>(), null, null);
+        if (vfp) open(mask, target);
+        return mask;
+    }
+
+    private static int plainIndex(Data d, String name) {
+        if (name == null) return -1;
+        Matcher m = PING_VERSION.matcher(name.trim());
+        return m.matches() ? indexOf(d, m.group(1)) : -1;
+    }
+
+    private static int pingIndex(Data d, Snapshot s) {
+        int at = plainIndex(d, s.pingName);
+        if (at < 0 || s.pingProtocol > 0 && (s.pingProtocol == s.clientProtocol || s.pingProtocol == s.vfpProtocol)) return at;
+        return d.protocols()[at] == s.pingProtocol ? at : -1;
+    }
+
+    private static String confidence(Trace t, boolean exact, String disagree, boolean opened, boolean named) {
         if (exact) return disagree == null ? "high" : "medium";
-        if (opened) return pingUsed ? "medium" : "low";
+        if (opened) return named ? "medium" : "low";
         boolean hardNarrowed = false;
         for (boolean b : t.hardMask) hardNarrowed |= !b;
         if (!hardNarrowed) return "low";
         boolean contradicted = !t.rejected.isEmpty() || !t.clashed.isEmpty();
-        if (pingUsed || contradicted || !Arrays.equals(t.hardMask, t.softMask)) return "medium";
+        if (named || contradicted || !Arrays.equals(t.hardMask, t.softMask)) return "medium";
         return "high";
     }
 
@@ -837,8 +876,11 @@ public final class RealVersion {
             }
         }
 
-        void ping(boolean[] mask, int lo, int hi, String pinned) {
-            if (s.pingName == null) {
+        void named(String source, boolean[] mask, int lo, int hi, String pinned) {
+            boolean ping = source.equals(PING);
+            String said = ping ? s.pingName : s.queryVersion;
+            if (said == null) {
+                if (!ping) return;
                 if (s.pingSeen != null) {
                     fix(new Evidence(PING, quote(s.pingSeen), List.of(), null, false, Fate.UNUSED, "not used, a proxy moved you to another backend since the ping"));
                 } else {
@@ -846,22 +888,26 @@ public final class RealVersion {
                 }
                 return;
             }
-            String signal = quote(s.pingName);
-            Matcher m = PING_VERSION.matcher(s.pingName.trim());
+            String signal = ping ? quote(said) : "\"" + said + "\"";
+            Matcher m = PING_VERSION.matcher(said.trim());
             if (!m.matches()) {
-                fix(new Evidence(PING, signal, List.of(), null, false, Fate.UNUSED, "not used, not a plain version number"));
+                fix(new Evidence(source, signal, List.of(), null, false, Fate.UNUSED, "not used, not a plain version number"));
                 return;
             }
             int p = indexOf(d, m.group(1));
             if (p < 0) {
-                fix(new Evidence(PING, signal, List.of(), m.group(1), false, Fate.UNUSED, "not used, not in the version table"));
+                fix(new Evidence(source, signal, List.of(), m.group(1), false, Fate.UNUSED, "not used, not in the version table"));
                 return;
             }
             String implied = d.names[p];
-            if (pinned != null) fix(new Evidence(PING, signal, List.of(), implied, false, Fate.UNUSED, "not used, " + pinned + " is already pinned"));
-            else if (lo < 0 || !mask[p]) fix(new Evidence(PING, signal, List.of(), implied, false, Fate.IGNORED, "ignored, the evidence says " + (lo < 0 ? "?" : maskText(d, mask))));
-            else if (lo == hi) fix(new Evidence(PING, signal, List.of(), implied, false, Fate.AGREES, "agrees"));
-            else fix(new Evidence(PING, signal, List.of(), implied, false, Fate.DECISIVE, "picks it out of " + maskText(d, mask)));
+            if (ping && pingIndex(d, s) < 0) {
+                fix(new Evidence(source, signal, List.of(), implied, false, Fate.UNUSED, "not used, the protocol is not the one of " + implied));
+                return;
+            }
+            if (pinned != null) fix(new Evidence(source, signal, List.of(), implied, false, Fate.UNUSED, "not used, " + pinned + " is already pinned"));
+            else if (lo < 0 || !mask[p]) fix(new Evidence(source, signal, List.of(), implied, false, Fate.IGNORED, "ignored, the evidence says " + (lo < 0 ? "?" : maskText(d, mask))));
+            else if (lo == hi) fix(new Evidence(source, signal, List.of(), implied, false, Fate.AGREES, "agrees"));
+            else fix(new Evidence(source, signal, List.of(), implied, false, Fate.DECISIVE, "picks it out of " + maskText(d, mask)));
         }
 
         String quote(String ping) {
@@ -881,13 +927,9 @@ public final class RealVersion {
             List<Evidence> via = fixed.get(VIA);
             if (via != null) out.addAll(via);
             else if (s.vvChannel != null) out.add(new Evidence(VIA, s.vvChannel, List.of(), null, false, Fate.NONE, "carried no version"));
-            else out.add(new Evidence(VIA, "none", List.of(), null, false, Fate.NONE, "no vv:server_details or vv:app_details payload"));
-            if (s.proxyVvProtocol > 0) {
-                String name = s.proxyVvName != null ? s.proxyVvName : "protocol " + s.proxyVvProtocol;
-                out.add(new Evidence(VIA, "vv:proxy_details says " + name + (s.proxyVvName != null ? " (protocol " + s.proxyVvProtocol + ")" : ""), List.of(), null, false, Fate.UNUSED,
-                        "not used, it describes the proxy, not the backend"));
-            }
+            else out.add(new Evidence(VIA, "none", List.of(), null, false, Fate.NONE, "no vv: details from the server or the proxy"));
             out.addAll(fixed.getOrDefault(VFP, List.of(new Evidence(VFP, "not installed", List.of(), null, false, Fate.NONE, null))));
+            out.addAll(fixed.getOrDefault(QUERY, List.of()));
             out.addAll(fixed.getOrDefault(PING, List.of(new Evidence(PING, "none", List.of(), null, false, Fate.NONE, "not checked"))));
 
             out.add(new Evidence(TAGS, tagState != null ? tagState
@@ -912,7 +954,7 @@ public final class RealVersion {
             before = out.size();
             for (Rule raw : hard) if (raw.method.equals(JOIN)) out.add(evidence(JOIN, raw.why, List.of(), uniqueOf.get(raw), false));
             hints(out, JOIN);
-            if (out.size() == before) out.add(new Evidence(JOIN, "nothing telling yet", List.of(), null, false, Fate.NONE, null));
+            if (out.size() == before) out.add(new Evidence(JOIN, s.fromScratch ? FROM_SCRATCH : "nothing telling yet", List.of(), null, false, Fate.NONE, null));
 
             return new Report(r, missing, confidence, through, disagree, List.copyOf(stages), List.copyOf(out));
         }

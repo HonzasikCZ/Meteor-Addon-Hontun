@@ -13,214 +13,173 @@ A Meteor Client addon for Minecraft 26.2 and 26.3 - fully recolorable interface 
 Built heavily with AI.
 
 Requires [Meteor Client](https://github.com/MeteorDevelopment/meteor-client) and Fabric API.
-[ViaFabricPlus](https://github.com/ViaVersion/ViaFabricPlus) is optional - without it the version
-picker is simply hidden and everything else works unchanged.
+[ViaFabricPlus](https://github.com/ViaVersion/ViaFabricPlus) is optional and adds the version picker.
 
 ## 🧩 MODULES
 
 - `Anticheat Detect` Tells you which anticheat the server runs when you join, then turns itself off.
-  It sends nothing itself: it reads commands, plugin channels, ping IDs and setbacks, plus the
-  result of `.server plugins` if you ran one.
-- `Anti Exploit` Stops incoming packets from crashing or freezing your client. Dangerous packets and
-  floods are dropped, illegal items and huge text are kept but cut down for display, and broken item
-  or text packets are skipped instead of kicking you. An endless flood of registry data or queued
-  packets disconnects you instead of hanging the game. Optional per-type debug log of exactly what
-  was blocked.
-- `BypassESP` Keeps players and entities drawn when a server anti-ESP plugin tries to hide them. It
-  draws what your client receives, keeps the last known spot for `persist-seconds` after the server
-  stops sending it, and with `sound-marks` marks the sounds, combat particles and projectiles of
-  hidden players and moves their box there. Boxes and tracers work like Meteor's ESP, in Hontun blue
-  by default.
-- `Captcha Solver` Reads a map captcha (Sonar, LimboFilter, nAntiBot, AquaAntiBot, ProstoCaptcha and
-  similar) and types the code for you, or only suggests it if you prefer to type it yourself. Blank
-  maps and busy map art are left alone instead of guessed.
-- `Channel Fetcher` Records the plugin channels a server uses. The full payload data always goes to
-  the client log, the chat shows a short version.
-- `Channel Sender` Sends a custom payload on the channel you set. The data can be plain text, hex
-  bytes or a 4-byte number. `.channelsender preset save/load/list/delete` keeps the channel and data
-  under a name so you can load the same payload again later. It also ships with built-in presets -
-  `signedvelocity`, `worldedit-spam` and three `minelogin-*` presets - loaded with
-  `.channelsender preset load <name>`.
-- `DeathFreecam` Adds a `Freecam` button to the death screen so you can fly around after dying, with
-  a level view and no inventory. A box and beam mark where you died and stay after you respawn until
-  you get close. `R` takes you back to the death screen. Options: `auto-freecam`, `sprint-speed` and
-  `bypass-insta-respawn`, which shows the death screen even on servers that respawn you at once.
-- `Free Interact` Lets you attack while using an item, and attack or use items in a boat while you
-  paddle.
-- `Gamemode Notify` Alerts you when someone changes their gamemode.
+- `Anti Exploit` Stops packets made to crash or freeze your client, such as broken items, huge text,
+  packet floods and fake screens.
+- `BESP` ESP that keeps showing players and entities when a server tries to hide them.
+- `BFreeCam` Freecam with its own speed that also turns your real player to where the camera looks.
+- `BXray` Shows ores through walls, even after an anti-xray hides them again.
+- `Captcha Solver` Reads map captchas (Sonar, LimboFilter, nAntiBot, AquaAntiBot, ProstoCaptcha and
+  similar) and types the code for you, or only suggests it.
+- `Channel Fetcher` Records the plugin channels a server uses and what it sends on them.
+- `Channel Sender` Sends your own data on any plugin channel and shows what the server sent back.
+  `.channelsender preset save/load/list/delete` keeps your payloads, and a few come with it.
+- `DeathFreecam` Adds a `Freecam` button to the death screen and marks where you died. `R` takes you
+  back to the death screen.
+- `Free Interact` Lets you attack while using an item and use items while paddling a boat.
+- `Gamemode Notify` Tells you when someone changes their gamemode.
+- `Item Data` Shows which plugin an item is from and its id. Hold `Alt` to see all of its data.
 
 ## ⌨️ COMMANDS
 
-- `.cmdprobe` `enum` Probes `/help` and `/execute run` tab completions to list the commands that plugin hiders try to hide, plus the plugins they reveal.<br>
-  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`list` Lists the top-level commands in the command tree the server sent.<br>
-  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`args <command>` Prints the server's tab completions for that command's arguments.<br>
-  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`raw <buffer>` Sends the text exactly as typed (include the `/`) as a tab-completion request and prints the reply.
+- `.cmdprobe` `enum` Lists commands and plugins that a plugin hider tries to hide.<br>
+  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`list` Lists the commands the server sent you.<br>
+  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`args <command>` Shows what the server suggests after that command.<br>
+  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`raw <buffer>` Sends your own tab-completion request and prints the answer.
 - `.copy` `tab`, `scoreboard` or `holograms on/off` Copies the server's tab list, sidebar or the
-  holograms you click into configs for TAB, DecentHolograms, FancyHolograms and CMI. Add a plugin
-  name to copy for that plugin only. Animated lines are recorded and saved as animations.
-  `npc on/off` copies the NPCs you click the same way, for FancyNpcs and Citizens. `motd` saves the
-  MOTD as the server list shows it for server.properties, MiniMOTD and Velocity, and as two text
-  files with one MOTD line per line, one in MiniMessage and one with `&#RRGGBB` colors.
-  `menu on/off` shows or hides the `Copy menu` button next to menus the server opens, which saves the
-  menu for DeluxeMenus and zMenu. Copies land in `hontun/copy/<server>/`, a new folder for every
-  connection.
-- `.inspect` `scoreboard` Shows how the sidebar is built: the plugin that most likely made it, the
-  title and every line, and how each line is made. Hover for details, click to copy as MiniMessage.<br>
-  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`tab` Shows the tab list header and footer, real, fake and hidden players, TAB layouts and the plugins behind them.
+  holograms you click into configs for TAB, DecentHolograms, FancyHolograms, PhoenixHolograms and
+  CMI, animations included. `bossbar` copies the boss bars for TAB, `npc on/off` the NPCs you click
+  for FancyNpcs, Citizens and PhoenixNPCs, and `motd` the MOTD for server.properties, MiniMOTD and
+  Velocity. `menu on/off` shows a `Copy menu` button on server menus, which saves them for
+  DeluxeMenus and zMenu, and `menu record` saves every page you go through. `sound` lists the sounds
+  that just played. With `item on` you copy items with `Z` and see what a player, mob or NPC wears
+  with `K`, `item menu` opens the items you copied and `item load` gives you the last one in creative.
+  `pack` saves the server's resource pack for Nexo and ItemsAdder, with its items, glyphs and blocks.
+  Everything is saved in `hontun/copy/<server>/`.
+- `.inspect` `scoreboard` Shows how the sidebar is built and which plugin most likely made it.<br>
+  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`tab` Shows what the tab list is made of, with real, fake and hidden players.<br>
+  &emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`bossbar` Shows how the boss bars are built and which plugin made them.
 - `.center` `position` Snaps you to the middle of your block. Plain `.center` does the same.<br>
   &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`look` Snaps your view to the nearest of the 8 directions and levels your pitch.<br>
   &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`both` Does `position` and `look` at once.
 - `.foreach` Runs a command for every player (`players`) or a number of times, with optional delays.
-  Use `%player%` for each player's name or `%iteration%` for the loop number (from 0).
+  Use `%player%` for each player's name or `%iteration%` for the loop number.
 - `.reconnect` Rejoins the current server (alias `.rejoin`). Add a name to rejoin as that offline
   account.
-- `.toggletab` Locks the player list (tab) visible so you do not have to hold the key.
-- `.botsettings` Opens the bot menu. The options below control the extra bots on the server you are on, and the menu has all of them too.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`join [count]` Sends that many bots, one every `join-delay` (4.2 s by default). Without a number it sends `join-count` bots.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copymove <player> [space]` The bots follow that player in a group, `space` blocks behind. Use `me` for yourself and `off` to stop them where they are.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copyactions on/off` The bots hit what that player hits and mine what they mine.<br>
+- `.toggletab` Keeps the player list open so you do not have to hold the key.
+- `.botsettings` Opens the bot menu. Everything below is in the menu too.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`join [count]` Sends that many bots to the server you are on.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copymove <player> [space]` The bots follow that player, `space` blocks behind. `me` is you and `off` stops them.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copyactions on/off` The bots hit and mine what that player does.<br>
   &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`hostile on/off` The bots go after whoever you hit and whatever hurts you.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`target [player]` The bots go after that player. Without a name it clears the target.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`afk <id> [off]` Leaves the bot with that ID standing where it is, `off` brings it back. `near` or `click` instead of an ID picks the nearest bot or the one you aim at and left-click.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`target [player]` The bots go after that player. Without a name they stop.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`afk <id> [off]` Leaves that bot standing where it is. `near` or `click` picks one without its ID.<br>
   &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`leave <id>` Disconnects that bot. `all`, `near` and `click` work too.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copychat on/off` The bots send every chat message you send.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copycommands on/off` The bots run every command you run, except login commands.<br>
-  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`send <id> <message>` Sends a chat message or a command as that bot, `send all <message>` as every bot.
-- `.slotid` `on`, `off` or `toggle` Shows the slot ID in the tooltip of every slot in a container, empty slots included. On by default.
-- `.server` `info` Opens the server info window on its Overview page. Plain `.server` does the same. Every option below opens its own page.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`anticheat` The detected anticheat and what it is based on, without sending anything.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`channels` The plugin channels captured while `Channel Fetcher` is on.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins` Scans the server's plugins from the command tree, `/version` suggestions and Query, and sorts them into anticheat, anti-xray, anti-exploit, plugin hider and other. Falls back to `bypass` when nothing shows up.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins default` The same scan without the `bypass` fallback.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins bypass` Only the tab-completion tricks that get past plugin hiders.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins query` Only asks the server's GameSpy4 Query, which lists plugins with their versions when `enable-query` is on.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`players` Finds the real online roster, also from Query, flags players hidden from the tab list and lets you search them and copy their UUID.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`software` Guesses the server software and any proxy in front, without sending anything.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copychat on/off` The bots repeat your chat messages.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`copycommands on/off` The bots run your commands, except logins.<br>
+  &emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;`send <id> <message>` Sends a message or a command as that bot, `send all <message>` as every bot.
+- `.slotid` `on`, `off` or `toggle` Shows slot IDs in container tooltips. On by default.
+- `.server` `info` Opens the server info window. Plain `.server` does the same.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`anticheat` The anticheat the server runs and what gave it away.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`channels` The plugin channels of the server and its proxy, with the data they sent.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`traffic` What the server sends you and how much of it.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`activity` What the server did to your client: cookies, packs, dialogs, server switches and blocked packets.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins` Scans the server's plugins and sorts them into anticheat, anti-xray, anti-exploit, plugin hider and other.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins default` Only what `/version` suggests.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins namespace` Only the commands the server sent you.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins channels` Only the plugin channels.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins bypass` Only the tricks that get past plugin hiders.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`plugins query` Only the server's Query, which also knows plugin versions.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`players` Finds everyone online, including players hidden from the tab list.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`seed` Shows whether the server protects its seed. `Compute` works it out from the bedrock you have seen, which can take a long time. `on`, `off` or `toggle` turns the collecting on or off.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`version` Works out the real server version, even behind ViaVersion.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`software` Guesses the server software and the proxy in front of it.<br>
   &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Paper, Purpur, Folia, Leaf, Canvas, FlameMC, DivineMC, Pufferfish, Pluto, Plazma, UniverseSpigot, Leaves, ShreddedPaper, GolemPaper,<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;CraftBukkit, Spigot, Vanilla, Fabric, Quilt, Forge, NeoForge, Sponge, Youer, Arclight, Mohist, Magma, Ketting, Banner,<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Minestom, Pumpkin, SteelMC, FerrumC, QuasarMC, PicoLimbo, NanoLimbo, LOOHP Limbo.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Proxies: Velocity, Velocity-CTD, VeloFlame, BungeeCord, Waterfall, NullCordX, Gate, ViaProxy.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Proxy limbos: LimboAPI, Sonar, VeloFlame and NullCordX verification worlds.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Behind server-side ViaVersion it reads the real backend version.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Each signal ends in (built-in) or (config), and hovering (config) shows the server setting it depends on.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;The Cookies page lists the cookies the server stored or asked for, also saved to `hontun/cookies/`.<br>
-  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;`version` Works out the real backend version and shows every signal it rests on, without sending anything.
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;AdvancedSlimePaper, Gale, SparklyPaper, Luminol, Lophine, Kaiiju, Sakura, Horizon, MultiPaper, Mint, Foldenor, Yatopia, Tuinity,<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Airplane, Akarin, PandaSpigot, WindSpigot, NachoSpigot, TacoSpigot, SportPaper, FlamePaper, KigPaper, BurritoSpigot,<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;DashSpigot, IonSpigot, SternalSpigot, PulseSpigot, ArcadePaper, CloudSpigot,<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;CraftBukkit, Spigot, Vanilla, Fabric, Quilt, Forge, NeoForge, Cleanroom, Sponge, Youer, Arclight, Mohist, Magma, Ketting, Banner,<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;CatServer, Cardboard, Silkard, Crucible, Thermos,<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Minestom, Pumpkin, SteelMC, FerrumC, QuasarMC, Glowstone, Cuberite, MCHPRS, bareiron, Obsidian, flying-squid, Hyperion,<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;PicoLimbo, NanoLimbo, LOOHP Limbo.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Proxies: Velocity, Velocity-CTD, VeloFlame, BungeeCord, Waterfall, NullCordX, Travertine, HexaCord, BotFilter, Gate, ViaProxy, PaperProxy, ZenithProxy, mc-router.<br>
+  &emsp;&emsp;&emsp;&ensp;&thinsp;&thinsp;&thinsp;&hairsp;&emsp;&emsp;&emsp;&emsp;&ensp;&thinsp;Proxy limbos: LimboAPI, Sonar, VeloFlame and NullCordX verification worlds.
 
 ## 🎨 THEMES
 
 ✨ One color picker drives everything. Set `palette-color` and every accent, gradient and highlight
-follows it live - no restart, no rebuilding the GUI.
+follows it live.
 
-Hontun's own settings have their own `Hontun` tab in the ClickGUI, right after `GUI`. Six looks,
-switchable in `ClickGUI -> Hontun -> ui-mode`:
+Hontun has its own tab in the ClickGUI, right after `GUI`. Pick one of six looks in
+`ClickGUI -> Hontun -> ui-mode`:
 
 | Mode | Look |
 |---|---|
-| `Vanilla` | Minecraft menus keep their vanilla look. The server list still gets Hontun's Accounts, Proxies and version buttons in place of Meteor's and ViaFabricPlus's. The ClickGUI is built from Minecraft's own buttons and panels. |
-| `HVanilla` | Minecraft's square shapes kept, drawn as translucent panels with a thin accent outline. |
+| `Vanilla` | Minecraft's own look. The ClickGUI is made of Minecraft's buttons and panels. |
+| `HVanilla` | Minecraft's square shapes as translucent panels with a thin accent outline. |
 | `Modern1` | Flat panels, soft gradients, rounded corners. |
-| `Modern2` | Default. Chamfered corners, thin accent outlines with a soft glow, corner brackets, pixel icons next to labels. |
-| `SmogClient` | Rounded black and white look from SmogClientPro, with the SF font and an animated particle background. Ignores `palette-color`. |
-| `Terminal` | Square black console look with a forced monospace font. `palette-color` tints the text, borders and caret. |
+| `Modern2` | Default. Chamfered corners, thin accent outlines with a soft glow and pixel icons. |
+| `SmogClient` | Rounded black and white look from SmogClientPro with animated particles. Ignores `palette-color`. |
+| `Terminal` | Square black console look with a monospace font. |
 
-Every mode also has its own ClickGUI. `click-gui` sits right under `ui-mode` and switches with it
-whenever you change the mode, but you can set it to any of the six. Window positions are shared,
-so a window you have dragged stays where you put it when you switch.
+Every mode has its own ClickGUI, and `click-gui` lets you mix them.
 
-The `Terminal` ClickGUI works like a console: numbered tabs along the top, small category windows
-and a key bar with the keys for the current screen and your last action, such as a module you
-toggled. Module settings open as a file like `esp.conf`, and the GUI and Config tabs as `gui.conf`
-and `config.conf`. Move with `j`/`k`, change a line with `Space` or `Enter`, step numbers and
-choices with `h`/`l` and fold a section with `z`. The status line toggles the module and copies or
-pastes the whole file with `:w copy` and `:r paste`. Typing on the modules screen finds modules and
-settings, `Ctrl+F` finds from every tab, and `Esc` on any other tab goes back to the modules.
+The `Terminal` ClickGUI works like a console. Move with `j`/`k`, change a line with `Space` or
+`Enter`, step numbers and choices with `h`/`l`, fold a section with `z` and search with `Ctrl+F`.
+`:w copy` and `:r paste` copy and paste a module's settings. Its `Terminal` and `Rain` groups in the
+Hontun tab change the prompt, line numbers, scanlines and the digital rain.
 
-The `Terminal` group in the Hontun tab sets the `prompt`, how enabled modules are marked (`marker`),
-`module-names`, `cursor-blink`, `line-numbers`, `print-animation` and optional `scanlines`. The
-`Rain` group tunes the digital rain, also for the `Matrix` menu scene: `charset`, `mirror-glyphs`,
-`speed`, `density` and `brightness`.
-
-The ClickGUI also has a light mode. Tick `light-mode` in the same tab. Only the ClickGUI goes
-light, Minecraft menus, chat, containers and the HUD stay dark. The `Terminal` ClickGUI has no
-light mode.
+The ClickGUI also has a light mode, `light-mode` in the same tab. `Terminal` has none.
 
 ## 🖥️ INTERFACE
 
-- `Title screen` The Hontun badge replaces the Minecraft wordmark, tinted by the palette with a
-  soft glow (`Terminal` draws it without the glow, `SmogClient` shows its own white SMOG logo
-  instead). The vanilla splash text is hidden. `Vanilla` mode keeps the original title.
-- `Multiplayer` Session header with your skin head, the account you are logged in as, and whether a
-  proxy is active. In `Modern2` and `SmogClient` the server list is drawn as cards, and in
-  `Terminal` as console rows, each with the server icon, up to two MOTD lines, and the country
-  flag, player count and ping along the top right.
-- `Server list search` A search box under the title filters the server list by name and MOTD as you
-  type and shows how many servers match. Start typing anywhere on the screen or press `Ctrl+F`.
-- `Server list info` Select a server and the space right of the list shows what Hontun knows about
-  it: the address and DNS route, DDoS protection (TCPShield, NeoProtect, Infinity-Filter), country,
-  ping history and your visits. When the server answers GameSpy4 Query, the panel also lists its
-  software, plugins, world and online players without you joining. Every visit is logged per server
-  in `hontun/server-log/`, with the servers a proxy moved you between (Server 1, Server 2 and so on).
-  The Servers tab keeps a snapshot of every visit to each of them: step back through older ones with
-  the arrows and open the same pages as the `.server` window for any of them. The panel hides itself
-  when the window is too narrow.
-- `Bot scan` `Scan with bot` in the server list info sends a bot to the selected server while you
-  stay in the menu. It registers or logs in by itself with a random password kept per server in
-  `hontun/bot/passwords.json`, gets past map and text captchas and runs the same checks as
-  `.server`. What it finds lands in the panel and the server log, marked as a bot visit. The cube
-  next to the button opens the bot menu, where you set the bot's account, proxy (one proxy or a
-  proxies.txt file), how it answers resource packs and which checks it runs.
-- `Server info window` `.server` opens a window with everything Hontun found about the server you
-  are on, split into pages: Overview, Software, Anticheat, Version, Plugins, Players, World,
-  Connection, Channels and Cookies. The Overview shows the MOTD exactly as the server list does, the
-  server icon (click to view or save it) and the address to copy. Connection lists every resource
-  pack with when it loaded and, when it can be told, whether the proxy or the server sent it, and
-  what the server's Query answers.
-- `Bot menu` `.botsettings` opens it over the game, in every theme. Its Bots page sends extra bots to
-  the server you are on and lists them by ID, each with AFK and Leave. It sets how they follow you,
-  what they copy and whether they fight, sends chat messages and commands as the bots you tick or as
-  all of them, and a console shows what every bot does. Your own bots are highlighted in the player
-  list, the console has a Clear button, and a per-bot Log shows each bot's whole kick or disconnect
-  message. If the server is in online mode and the bots cannot join, Hontun warns you.
-- `Country flags` The hosting country of each server, resolved lazily in the background. Lookups
-  only start once that server has finished pinging, so the flag never delays its ping result.
-  Turn it off with `server-country-flags` if you would rather not send server addresses to a
-  third-party lookup.
-- `Connect screen` Replaces the single status line with a phase checklist and per-phase timings,
-  shown as soon as you start connecting, so a stalled join shows you exactly where it stalled.
-- `Accounts` Themed account manager with a 3D model of the active account, search, and offline /
-  Microsoft / The Altening / session-token login.
-- `Proxies` Themed proxy manager with the full add form, plus status and latency for every proxy
-  when you press `Check all`.
-- `Versions` Themed protocol-version picker with the same per-version icons ViaFabricPlus uses,
-  reachable from the multiplayer screen. Per-server overrides are available from `Edit` and from
-  `Direct Connection`.
-- `Containers` Inventories, chests, furnaces and other containers use the active theme, recipe book
-  button included. The backdrop behind them is configurable (`container-background`). Menus the
-  server opens get a `Copy menu` button on the right, see `.copy`.
-- `Sliders` FOV, volume and every other slider get a themed track and knob.
-- `Menu background` Animated gradient with accent particles instead of the panorama
-  (`menu-background`). `menu-scene` picks the scene: `BlockyParticles` (square particles, default),
-  `RoundedParticles` (SmogClient's soft round particles in your colours), `BlockyHorizon` (a
-  shader-drawn blocky night landscape) or `Matrix` (accent-tinted digital rain) behind every menu
-  shown without a world. The pause screen and the other menus over a world show the same scene as
-  a see-through overlay, so the game stays visible. SmogClient keeps its black and white colours in
-  every scene and draws its round particles for both particle scenes. `Terminal` shows the digital rain whatever `menu-scene` says while its `rain` setting is
-  on, which is the default.
-- `Cursors` The mouse cursor, the text and resize cursors and the in-game crosshair match the active
-  look and colour. Turn them off with `custom-cursor` and `custom-crosshair`. `Vanilla` keeps the
-  defaults.
-- `Screen transitions` Menus, Hontun screens and the ClickGUI fade from one screen to the next instead
-  of switching at once. Pick `FadeZoom`, `Fade` or `Off` in `screen-transition`. In `Terminal`,
-  `FadeZoom` slides the old screen down a few pixels instead of growing it, and the top bar and key
-  bar stay in place. `Vanilla` keeps instant switching.
-- `Lag Notifier` Meteor's own lag-notifier element is restyled in the active theme (themed panel and
-  accent), and shows how long the server has gone without responding in both seconds and
-  milliseconds.
+- `Title screen` The Hontun badge replaces the Minecraft logo. After an update, click the dot next to
+  Hontun's credit line to see what is new.
+- `Multiplayer` Shows your account, your skin and whether a proxy is active. Every server has its
+  country flag, player count and ping.
+- `Server list search` Start typing to filter the list by name or MOTD. `plugin:luckperms`,
+  `ac:grim`, `country:cz`, `version:26.2`, `software:folia` and `ip:play.` filter by what Hontun knows
+  about the servers, and a minus in front turns one around. `Ctrl+Z` brings back a deleted server.
+- `Server list info` Select a server to see its address, DDoS protection, country, ping history and
+  your visits. If its Query is on, you also see its software, plugins and players without joining.
+  Every visit is saved in `hontun/server-log/` and you can go back to it in the Servers tab.
+- `Bot scan` `Scan with bot` sends a bot to the selected server while you stay in the menu. It
+  registers by itself, gets past captchas and runs the same checks as `.server`.
+- `Server info window` `.server` shows everything Hontun found about the server you are on: Overview,
+  Software, Anticheat, Version, Plugins, Players, World, Seed, Connection, Traffic, Channels, Cookies
+  and Activity. `Ctrl+F` searches all pages and a right click on a plugin, player or address opens a
+  menu.
+- `Resource packs` Every pack you load is inspected. You see which plugin built it (ItemsAdder, Nexo,
+  Oraxen, CraftEngine, ModelEngine and more) and whether it hides an exploit, and `Browse` opens its
+  items, mobs, glyphs, fonts, sounds and models.
+- `Resource pack prompt` Shows how big the pack is and where it comes from. `Check` looks inside
+  before you accept it.
+- `Disconnect screen` One button does what helps: switches the version or account, accepts the pack
+  and rejoins, or waits until the server is back.
+- `In-game notices` A card after joining sums up the server and what changed since last time. Hontun
+  also warns you before armor, a tool or an effect runs out and before a restart.
+- `HUD elements` The notices are elements of Meteor's HUD, so its editor moves them or turns them off.
+  You can also add `Hontun Info Bar` and `Hontun Bots`. `hontun.server`, `hontun.software`,
+  `hontun.version`, `hontun.anticheat`, `hontun.plugins`, `hontun.proxy`, `hontun.time` and
+  `hontun.seed` work in Meteor's text elements.
+- `Message card` Right click a chat message to see its commands, links, sender and plugin, or to copy
+  it as text, MiniMessage or JSON.
+- `Bot menu` `.botsettings` opens it. Send bots to the server you are on, let them follow you, copy
+  you and fight in 1.8 or 1.9 style, write as any of them and watch what they do in a console.
+- `Country flags` Show where each server is hosted. Turn them off with `server-country-flags` if you
+  do not want to send server addresses to a third-party lookup.
+- `Connect screen` Shows every step of joining with its time, so you see where it got stuck.
+- `Accounts` Account manager with a 3D model of your skin, search and offline, Microsoft, The Altening
+  and session token login.
+- `Proxies` Proxy manager that can check all your proxies at once.
+- `Versions` Protocol version picker. You can also set a version for a single server in `Edit`.
+- `Containers` Inventories, chests and other containers in your theme, with a configurable background
+  (`container-background`).
+- `Sliders` FOV, volume and every other slider in your theme.
+- `Menu background` An animated background instead of the panorama. Pick `BlockyParticles`,
+  `RoundedParticles`, `BlockyHorizon` or `Matrix` in `menu-scene`.
+- `Cursors` The mouse cursor and the crosshair match your theme. Turn them off with `custom-cursor`
+  and `custom-crosshair`.
+- `Screen transitions` Screens fade into each other. Pick `FadeZoom`, `Fade` or `Off` in
+  `screen-transition`.
+- `Lag Notifier` Meteor's lag notifier in your theme, down to the millisecond.
 - `Chat` `[Hontun]` prefix in the accent color.
 
-Every screen follows the palette colour live, except in `SmogClient`, which keeps its own black and
-white, and `Vanilla`, which keeps Minecraft's own look. Pick the mode in
-`ClickGUI -> Hontun -> ui-mode`, then click a theme below to expand its screenshots.
+Click a theme below to see its screenshots.
 
 <details open>
 <summary><b>Modern2</b> - chamfered corners, accent glow, corner brackets (default)</summary>
@@ -402,3 +361,4 @@ quote the argument in PowerShell: `.\gradlew build "-Pminecraft_version=26.3"`.
 - [FDPClient](https://github.com/SkidderMC/FDPClient) by SkidderMC - `Anticheat Detect`
 - [Draggable Lists](https://github.com/mrmelon54/draggable_lists) by MrMelon54 - drag to reorder servers and packs
 - [SlotID Tooltip](https://modrinth.com/mod/slotid-tooltip) by Aurick - `.slotid`
+- [Autism-Client](https://github.com/AutismDevelopment/Autism-Client) by AutismDevelopment - plugin detection from namespaces and channels

@@ -23,6 +23,7 @@ import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleType;
 import net.minecraft.core.particles.ParticleTypes;
@@ -31,6 +32,7 @@ import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -45,7 +47,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-public class BypassESP extends Module {
+public class BESP extends Module {
     public enum Targets { Players, PlayersAndMobs, AllLiving }
 
     public enum Mode {
@@ -141,8 +143,14 @@ public class BypassESP extends Module {
 
     private static final class Mark {
         volatile double x, y, z, w, h;
+        volatile double fromX, fromY, fromZ;
         volatile long seen;
-        volatile boolean player;
+
+        void rest() {
+            fromX = x;
+            fromY = y;
+            fromZ = z;
+        }
     }
 
     private static final class Infer {
@@ -156,24 +164,29 @@ public class BypassESP extends Module {
     private final Set<Integer> knownProjectiles = ConcurrentHashMap.newKeySet();
     private volatile double sx, sy, sz;
     private volatile boolean hasSelf;
+    private ClientLevel level;
+    private final Color sideTint = new Color();
+    private final Color lineTint = new Color();
     private final Vector3d proj = new Vector3d();
     private final Vector3d p1 = new Vector3d();
     private final Vector3d p2 = new Vector3d();
 
-    public BypassESP() {
-        super(Hontun.CATEGORY, "BypassESP", "Keeps players and entities rendered even when a server anti-ESP plugin tries to hide them: renders what the client receives, holds the last known spot after the server stops sending it, and can mark action-sound coordinates to catch acting hidden players.");
+    public BESP() {
+        super(Hontun.CATEGORY, "BESP", "Shows players through walls, even after anti-ESP hides them.");
     }
 
     @Override
     public void onActivate() {
-        marks.clear();
-        inferred.clear();
-        knownProjectiles.clear();
-        hasSelf = false;
+        clear();
     }
 
     @Override
     public void onDeactivate() {
+        clear();
+        level = null;
+    }
+
+    private void clear() {
         marks.clear();
         inferred.clear();
         knownProjectiles.clear();
@@ -183,12 +196,11 @@ public class BypassESP extends Module {
     @EventHandler
     private void onTick(TickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            if (!marks.isEmpty()) marks.clear();
-            if (!inferred.isEmpty()) inferred.clear();
-            hasSelf = false;
-            return;
+        if (mc.level != level || mc.player == null) {
+            clear();
+            level = mc.level;
         }
+        if (mc.level == null || mc.player == null) return;
         long now = System.currentTimeMillis();
         sx = mc.player.getX();
         sy = mc.player.getY();
@@ -202,6 +214,7 @@ public class BypassESP extends Module {
             markCoordinate(bp.getX() + 0.5, bp.getY() + 0.5, bp.getZ() + 0.5);
         }
         Set<Integer> presentProjectiles = infer ? new HashSet<>() : null;
+        boolean full = false;
         for (Entity entity : mc.level.entitiesForRendering()) {
             if (entity == mc.player) continue;
             boolean wanted = entity instanceof Player || (mobs && entity instanceof LivingEntity);
@@ -216,13 +229,23 @@ public class BypassESP extends Module {
                 continue;
             }
             if (entity.distanceToSqr(mc.player) > maxSq) continue;
-            Mark m = marks.computeIfAbsent(entity.getId(), k -> new Mark());
+            Mark m = marks.get(entity.getId());
+            if (m == null) {
+                if (full || marks.size() >= MAX_MARKS && !dropStalest(now)) {
+                    full = true;
+                    continue;
+                }
+                m = new Mark();
+                marks.put(entity.getId(), m);
+            }
+            m.fromX = entity.xOld;
+            m.fromY = entity.yOld;
+            m.fromZ = entity.zOld;
             m.x = entity.getX();
             m.y = entity.getY();
             m.z = entity.getZ();
             m.w = entity.getBbWidth();
             m.h = entity.getBbHeight();
-            m.player = entity instanceof Player;
             m.seen = now;
         }
         if (infer) knownProjectiles.retainAll(presentProjectiles);
@@ -230,14 +253,22 @@ public class BypassESP extends Module {
         long keep = (long) (persist.get() * 1000.0);
         Iterator<Mark> it = marks.values().iterator();
         while (it.hasNext()) {
-            if (now - it.next().seen > keep) it.remove();
+            Mark m = it.next();
+            if (now - m.seen > keep) it.remove();
+            else if (m.seen != now) m.rest();
         }
-        if (marks.size() > MAX_MARKS) marks.clear();
-        Iterator<Infer> ii = inferred.values().iterator();
-        while (ii.hasNext()) {
-            if (now - ii.next().seen > INFER_PERSIST) ii.remove();
+        inferred.values().removeIf(in -> now - in.seen > INFER_PERSIST);
+    }
+
+    private boolean dropStalest(long now) {
+        Integer stalest = null;
+        long seen = now;
+        for (Map.Entry<Integer, Mark> entry : marks.entrySet()) {
+            if (entry.getValue().seen >= seen) continue;
+            seen = entry.getValue().seen;
+            stalest = entry.getKey();
         }
-        if (inferred.size() > MAX_MARKS) inferred.clear();
+        return stalest != null && marks.remove(stalest) != null;
     }
 
     @EventHandler
@@ -285,11 +316,12 @@ public class BypassESP extends Module {
             best.x = x;
             best.z = z;
             best.y = y;
+            best.rest();
             best.seen = now;
             return;
         }
-        long key = (((long) Math.floor(x)) << 42) ^ (((long) Math.floor(y)) << 21) ^ ((long) Math.floor(z));
-        inferred.put(key, new Infer(x, y, z, now));
+        long key = BlockPos.asLong((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+        if (inferred.size() < MAX_MARKS || inferred.containsKey(key)) inferred.put(key, new Infer(x, y, z, now));
     }
 
     @EventHandler
@@ -302,36 +334,42 @@ public class BypassESP extends Module {
         Color side = sideColor.get();
         Color line = lineColor.get();
         Mode md = mode.get();
-        for (Map.Entry<Integer, Mark> entry : marks.entrySet()) {
+        ShapeMode shape = shapeMode.get();
+        boolean fading = fade.get();
+        boolean box = boxes.get() && md != Mode._2D;
+        boolean trace = tracers.get() && cam != null;
+        Color s = sideTint;
+        Color l = lineTint;
+        for (Map.Entry<Integer, Mark> entry : box || trace ? marks.entrySet() : Set.<Map.Entry<Integer, Mark>>of()) {
             Mark m = entry.getValue();
             double age = now - m.seen;
-            double f = fade.get() ? Math.max(0.0, 1.0 - age / keep) : 1.0;
+            double f = fading ? Math.max(0.0, 1.0 - age / keep) : 1.0;
             if (f <= 0.0) continue;
-            double x1 = m.x - m.w / 2.0, z1 = m.z - m.w / 2.0;
-            double x2 = m.x + m.w / 2.0, z2 = m.z + m.w / 2.0;
-            double y2 = m.y + m.h;
-            Color s = new Color(side.r, side.g, side.b, (int) (side.a * f));
-            Color l = new Color(line.r, line.g, line.b, (int) (line.a * f));
-            if (boxes.get() && md != Mode._2D) {
+            double x = Mth.lerp(event.tickDelta, m.fromX, m.x);
+            double y = Mth.lerp(event.tickDelta, m.fromY, m.y);
+            double z = Mth.lerp(event.tickDelta, m.fromZ, m.z);
+            double hw = m.w / 2.0;
+            s.set(side.r, side.g, side.b, (int) (side.a * f));
+            l.set(line.r, line.g, line.b, (int) (line.a * f));
+            if (box) {
                 Entity live = md == Mode.Wireframe ? mc.level.getEntity(entry.getKey()) : null;
                 if (live != null) {
-                    WireframeEntityRenderer.render(event, live, 1.0, s, l, shapeMode.get());
+                    WireframeEntityRenderer.render(event, live, 1.0, s, l, shape);
                 } else {
-                    event.renderer.box(x1, m.y, z1, x2, y2, z2, s, l, shapeMode.get(), 0);
+                    event.renderer.box(x - hw, y, z - hw, x + hw, y + m.h, z + hw, s, l, shape, 0);
                 }
             }
-            if (tracers.get() && cam != null) {
-                event.renderer.line(cam.x, cam.y, cam.z, m.x, m.y + m.h / 2.0, m.z, l);
-            }
+            if (trace) event.renderer.line(cam.x, cam.y, cam.z, x, y + m.h / 2.0, z, l);
         }
         if (soundMarks.get()) {
             for (Infer in : inferred.values()) {
                 double age = now - in.seen;
                 double f = Math.max(0.0, 1.0 - age / (double) INFER_PERSIST);
                 if (f <= 0.0) continue;
-                Color l = new Color(line.r, line.g, line.b, (int) (line.a * f * 0.8));
+                l.set(line.r, line.g, line.b, (int) (line.a * f * 0.8));
+                s.set(line.r, line.g, line.b, (int) (40 * f));
                 double bx = Math.floor(in.x), by = Math.floor(in.y), bz = Math.floor(in.z);
-                event.renderer.box(bx + 0.2, by, bz + 0.2, bx + 0.8, by + 0.8, bz + 0.8, new Color(line.r, line.g, line.b, (int) (40 * f)), l, ShapeMode.Both, 0);
+                event.renderer.box(bx + 0.2, by, bz + 0.2, bx + 0.8, by + 0.8, bz + 0.8, s, l, ShapeMode.Both, 0);
             }
         }
     }
@@ -352,19 +390,23 @@ public class BypassESP extends Module {
             double f = fade.get() ? Math.max(0.0, 1.0 - age / keep) : 1.0;
             if (f <= 0.0) continue;
             double hw = m.w / 2.0;
-            double minX = m.x - hw, maxX = m.x + hw;
-            double minY = m.y, maxY = m.y + m.h;
-            double minZ = m.z - hw, maxZ = m.z + hw;
+            double x = Mth.lerp(event.tickDelta, m.fromX, m.x);
+            double y = Mth.lerp(event.tickDelta, m.fromY, m.y);
+            double z = Mth.lerp(event.tickDelta, m.fromZ, m.z);
+            double minX = x - hw, maxX = x + hw;
+            double minY = y, maxY = y + m.h;
+            double minZ = z - hw, maxZ = z + hw;
             p1.set(Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
             p2.set(0.0, 0.0, 0.0);
             if (corner(minX, minY, minZ) || corner(maxX, minY, minZ) || corner(minX, minY, maxZ) || corner(maxX, minY, maxZ)
                 || corner(minX, maxY, minZ) || corner(maxX, maxY, minZ) || corner(minX, maxY, maxZ) || corner(maxX, maxY, maxZ)) continue;
             if (shape != ShapeMode.Lines && side.a > 0) {
-                Color s = new Color(side.r, side.g, side.b, (int) (side.a * f));
-                Renderer2D.COLOR.quad(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y, s);
+                sideTint.set(side.r, side.g, side.b, (int) (side.a * f));
+                Renderer2D.COLOR.quad(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y, sideTint);
             }
             if (shape != ShapeMode.Sides) {
-                Color l = new Color(line.r, line.g, line.b, (int) (line.a * f));
+                Color l = lineTint;
+                l.set(line.r, line.g, line.b, (int) (line.a * f));
                 Renderer2D.COLOR.line(p1.x, p1.y, p1.x, p2.y, l);
                 Renderer2D.COLOR.line(p2.x, p1.y, p2.x, p2.y, l);
                 Renderer2D.COLOR.line(p1.x, p1.y, p2.x, p1.y, l);

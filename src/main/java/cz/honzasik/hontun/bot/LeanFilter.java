@@ -31,7 +31,7 @@ final class LeanFilter {
         "block_destruction", "chunks_biomes", "level_event", "level_particles", "sound", "sound_entity", "stop_sound",
         "add_entity", "remove_entities", "move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "move_minecart_along_track",
         "entity_position_sync", "teleport_entity", "rotate_head", "set_entity_data", "set_entity_link", "set_equipment",
-        "set_passengers", "animate", "take_item_entity", "projectile_power", "hurt_animation", "entity_event", "damage_event",
+        "set_passengers", "animate", "swing_animation", "add_transient_block", "take_item_entity", "projectile_power", "hurt_animation", "entity_event", "damage_event",
         "set_chunk_cache_center", "set_chunk_cache_radius", "set_simulation_distance", "set_time", "set_default_spawn_position",
         "set_experience", "award_stats", "recipe_book_add", "recipe_book_remove", "recipe_book_settings", "update_recipes",
         "place_ghost_recipe", "update_advancements", "select_advancements_tab", "set_score", "reset_score", "set_objective",

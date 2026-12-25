@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -189,34 +190,39 @@ public final class CaptchaNet {
         int outW = (in.w + 2 * op.pw - op.kw) / op.sw + 1;
         Tensor out = new Tensor(op.out, outH, outW);
         int ic = in.c, ih = in.h, iw = in.w;
+        float[] row = new float[outW];
         for (int o = 0; o < op.out; o++) {
             float b = weights[op.bOff + o];
             int wBase = op.wOff + o * ic * op.kh * op.kw;
             for (int oy = 0; oy < outH; oy++) {
                 int iy0 = oy * op.sh - op.ph;
-                for (int ox = 0; ox < outW; ox++) {
-                    int ix0 = ox * op.sw - op.pw;
-                    float acc = b;
-                    for (int c = 0; c < ic; c++) {
-                        int inC = c * ih * iw;
-                        int wC = wBase + c * op.kh * op.kw;
-                        for (int ky = 0; ky < op.kh; ky++) {
-                            int iy = iy0 + ky;
-                            if (iy < 0 || iy >= ih) continue;
-                            int inRow = inC + iy * iw;
-                            int wRow = wC + ky * op.kw;
-                            for (int kx = 0; kx < op.kw; kx++) {
-                                int ix = ix0 + kx;
-                                if (ix < 0 || ix >= iw) continue;
-                                acc += in.d[inRow + ix] * weights[wRow + kx];
-                            }
+                Arrays.fill(row, b);
+                for (int c = 0; c < ic; c++) {
+                    for (int ky = 0; ky < op.kh; ky++) {
+                        int iy = iy0 + ky;
+                        if (iy < 0 || iy >= ih) continue;
+                        int inRow = (c * ih + iy) * iw;
+                        int wRow = wBase + (c * op.kh + ky) * op.kw;
+                        for (int kx = 0; kx < op.kw; kx++) {
+                            float k = weights[wRow + kx];
+                            int shift = kx - op.pw;
+                            int from = 0;
+                            while (from < outW && from * op.sw + shift < 0) from++;
+                            int to = outW;
+                            while (to > from && (to - 1) * op.sw + shift >= iw) to--;
+                            if (op.sw == 1) addScaled(row, in.d, inRow + shift, k, from, to);
+                            else for (int ox = from; ox < to; ox++) row[ox] += in.d[inRow + ox * op.sw + shift] * k;
                         }
                     }
-                    out.d[(o * outH + oy) * outW + ox] = acc;
                 }
+                System.arraycopy(row, 0, out.d, (o * outH + oy) * outW, outW);
             }
         }
         return out;
+    }
+
+    private static void addScaled(float[] row, float[] src, int at, float k, int from, int to) {
+        for (int ox = from; ox < to; ox++) row[ox] += src[at + ox] * k;
     }
 
     private void relu(Tensor t) {

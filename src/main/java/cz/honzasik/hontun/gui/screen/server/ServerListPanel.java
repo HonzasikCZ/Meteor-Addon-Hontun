@@ -1,10 +1,13 @@
 package cz.honzasik.hontun.gui.screen.server;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import cz.honzasik.hontun.bot.ScoutTask;
+import cz.honzasik.hontun.gui.widget.HontunRound;
 import cz.honzasik.hontun.gui.widget.TerminalWidgets;
 import cz.honzasik.hontun.mixin.client.multiplayer.JoinMultiplayerScreenAccessor;
 import cz.honzasik.hontun.mixin.client.multiplayer.OnlineServerEntryAccessor;
+import cz.honzasik.hontun.mixin.client.multiplayer.ScreenInvoker;
 import cz.honzasik.hontun.serverlog.AddressInfo;
 import cz.honzasik.hontun.serverlog.LogModel;
 import cz.honzasik.hontun.serverlog.ServerLog;
@@ -16,6 +19,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractScrollArea;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.navigation.FocusNavigationEvent;
 import net.minecraft.client.gui.screens.FaviconTexture;
@@ -41,6 +45,8 @@ public final class ServerListPanel extends AbstractWidget {
     private static final Logger LOG = LoggerFactory.getLogger("Hontun/ServerListPanel");
     private static final int GAP = 12, PAD = 12, MIN_W = 240, MIN_VIEW = 48, LOGO = 32, TAB_H = 20;
     private static final int APPEAR_MS = 160;
+    private static final int DOCKED = 0, BUTTON = 1, LAYER = 2;
+    private static final int INFO = 13, LAYER_W = 305, LAYER_VIEW = 120;
     private static final Identifier UNKNOWN_ICON = Identifier.withDefaultNamespace("textures/misc/unknown_server.png");
 
     private record TabBox(int tab, int x, int w, Component label, Component count, boolean enabled) {}
@@ -57,6 +63,7 @@ public final class ServerListPanel extends AbstractWidget {
     int subPage;
     int shotIndex;
     boolean changesOnly;
+    boolean players;
     boolean wide;
     int viewH;
 
@@ -75,6 +82,10 @@ public final class ServerListPanel extends AbstractWidget {
     private boolean shown, pointer, failed;
     private int scoutSeen = -1;
     private int scissors, poses;
+    private int mode = DOCKED;
+    private boolean open;
+    private int veilY, listTop, listBottom;
+    private ServerSelectionList list;
 
     public ServerListPanel(JoinMultiplayerScreen screen) {
         super(0, 0, 0, 0, Component.literal("Server info"));
@@ -87,7 +98,14 @@ public final class ServerListPanel extends AbstractWidget {
         scissors = poses = 0;
         try {
             if (!prepare()) {
+                open = false;
+                mode = DOCKED;
                 hide();
+                return;
+            }
+            if (mode == BUTTON) {
+                hide();
+                drawInfoButton(g, mx, my);
                 return;
             }
             if (!shown) shownAt = Util.getMillis();
@@ -97,6 +115,8 @@ public final class ServerListPanel extends AbstractWidget {
         } catch (Throwable t) {
             while (scissors-- > 0) g.disableScissor();
             while (poses-- > 0) g.pose().popMatrix();
+            open = false;
+            mode = DOCKED;
             hide();
             if (!failed) LOG.warn("Could not draw the server info panel", t);
             failed = true;
@@ -106,12 +126,138 @@ public final class ServerListPanel extends AbstractWidget {
     private void hide() {
         shown = false;
         key = null;
+        dragScroll = false;
+        if (mode == BUTTON) return;
         setWidth(0);
         setHeight(0);
     }
 
+    public static ServerListPanel layer(Object screen) {
+        return screen instanceof ServerSearchHost h ? h.hontun$layer() : null;
+    }
+
+    public boolean layered() {
+        return open && visible;
+    }
+
+    public void close() {
+        open = false;
+    }
+
+    @SuppressWarnings("unchecked")
+    public void raise() {
+        ScreenInvoker access = (ScreenInvoker) screen;
+        access.hontun$removeWidget(this);
+        access.hontun$addRenderableWidget(this);
+        List<GuiEventListener> kids = (List<GuiEventListener>) screen.children();
+        kids.remove(this);
+        kids.add(0, this);
+    }
+
+    private void openLayer() {
+        open = true;
+        shownAt = Util.getMillis();
+        raise();
+        click();
+    }
+
+    private boolean geometry(int y, int b) {
+        headY = y + PanelPaint.headTop();
+        tabsY = headY + 50;
+        bodyY = headY + 80;
+        bodyB = b - PAD;
+        viewH = bodyB - bodyY;
+        return viewH >= MIN_VIEW;
+    }
+
+    private boolean place(ServerSelectionList.OnlineServerEntry entry, int dockX, int dockW) {
+        int y = list.getY() + 8, b = list.getBottom() - 8, x = dockX, w = dockW;
+        if (w >= MIN_W && geometry(y, b)) {
+            mode = DOCKED;
+            open = false;
+        } else if (open) {
+            mode = LAYER;
+            w = Math.min(LAYER_W, screen.width - 16);
+            x = Math.max(8, Math.min(list.getRowLeft() + 2, screen.width - 8 - w));
+            int floor = screen.height - 8, under = entry.getY() + entry.getHeight() + 6;
+            boolean below = under > list.getY() && under < list.getBottom();
+            int[][] tries = {{under, b}, {under, floor}, {y, b}, {y, floor}, {12, floor}};
+            for (int i = below ? 0 : 2; i < tries.length; i++) {
+                y = tries[i][0];
+                b = tries[i][1];
+                if (geometry(y, b) && viewH >= LAYER_VIEW) break;
+            }
+            veilY = y == under ? under - 5 : y == 12 ? 0 : list.getY();
+            if (viewH < MIN_VIEW) return false;
+        } else {
+            mode = BUTTON;
+            if (screen.height - 20 - PAD - PanelPaint.headTop() - 80 < MIN_VIEW) return false;
+            x = list.getRowRight() - 4 - INFO;
+            y = entry.getY() + 16;
+            w = INFO;
+            b = y + INFO;
+            listTop = list.getY();
+            listBottom = list.getBottom();
+        }
+        setX(x);
+        setY(y);
+        setWidth(w);
+        setHeight(b - y);
+        return true;
+    }
+
+    private boolean onInfo(double mx, double my) {
+        return mode == BUTTON && mx >= getX() && mx < getRight() && my >= Math.max(getY(), listTop) && my < Math.min(getBottom(), listBottom) && !covered(mx, my);
+    }
+
+    private boolean covered(double mx, double my) {
+        for (GuiEventListener child : screen.children()) {
+            if (child instanceof FloatingWidget && child.isMouseOver(mx, my)) return true;
+        }
+        return false;
+    }
+
+    private void drawInfoButton(GuiGraphicsExtractor g, int mx, int my) {
+        int x = getX(), y = getY();
+        if (y + INFO <= listTop || y >= listBottom) return;
+        if (covered(x + INFO / 2.0, y + INFO / 2.0)) return;
+        boolean hover = onInfo(mx, my);
+        Component i = Paint.c("i");
+        g.nextStratum();
+        g.enableScissor(x, listTop, x + INFO, listBottom);
+        scissors++;
+        if (Paint.term()) {
+            new TerminalWidgets.Px().rect(x, y, INFO, INFO, TerminalWidgets.bg() | 0xFF000000)
+                    .frame(x, y, INFO, INFO, hover ? TerminalWidgets.acc() : TerminalWidgets.line()).submit(g);
+        } else {
+            int fill = Paint.vanilla() ? hover ? 0xFF505050 : 0xFF303030
+                    : HontunTheme.argb(0xFF, hover ? HontunTheme.overlay0() : HontunTheme.surface2());
+            if (HontunTheme.smog()) HontunRound.fill(g, x, y, INFO, INFO, 3, fill);
+            else g.fill(x, y, x + INFO, y + INFO, fill);
+        }
+        Paint.text(g, i, x + (INFO - Paint.w(i) + 1) / 2, y + 3, hover ? Paint.text() : Paint.acc());
+        g.disableScissor();
+        scissors--;
+        if (!hover) return;
+        g.requestCursor(CursorTypes.POINTING_HAND);
+        g.nextStratum();
+        Paint.hint(g, mx, my, screen.width, screen.height, "Server info");
+    }
+
+    private int closeX() {
+        return getRight() - PAD - 8;
+    }
+
+    private int closeY() {
+        return getY() + (PanelPaint.headTop() > 20 ? 9 : 4);
+    }
+
+    private boolean onClose(double mx, double my) {
+        return mode == LAYER && mx >= closeX() - 4 && mx < closeX() + 12 && my >= closeY() - 4 && my < closeY() + 12;
+    }
+
     private boolean prepare() {
-        ServerSelectionList list = ((JoinMultiplayerScreenAccessor) screen).hontun$serverList();
+        list = ((JoinMultiplayerScreenAccessor) screen).hontun$serverList();
         if (list == null || !(list.getSelected() instanceof ServerSelectionList.OnlineServerEntry entry)) return false;
         ServerData s = entry.getServerData();
         if (s == null || s.ip == null || s.ip.isBlank()) return false;
@@ -119,20 +265,10 @@ public final class ServerListPanel extends AbstractWidget {
         int x = list.getRowRight() + GAP;
         if (Paint.term()) x = list.getRowRight() + 6 + Math.max(TerminalWidgets.markerSpace() + 3, area.scrollBarX() + area.scrollbarWidth() + 2 - list.getRowRight());
         else if (area.scrollable()) x = Math.max(x, area.scrollBarX() + area.scrollbarWidth() + 6);
-        int y = list.getY() + 8, w = screen.width - GAP - x, h = list.getBottom() - 8 - y;
-        if (w < MIN_W) return false;
-        headY = y + PanelPaint.headTop();
-        tabsY = headY + 50;
-        bodyY = headY + 80;
-        bodyB = y + h - PAD;
-        viewH = bodyB - bodyY;
-        if (viewH < MIN_VIEW) return false;
-        setX(x);
-        setY(y);
-        setWidth(w);
-        setHeight(h);
-        ix = x + PAD;
-        iw = w - 2 * PAD;
+        if (!place(entry, x, screen.width - GAP - x)) return false;
+        if (mode == BUTTON) return true;
+        ix = getX() + PAD;
+        iw = getWidth() - 2 * PAD;
         wide = iw >= 400;
 
         if (data == null || !Objects.equals(data.ip, s.ip) || !Objects.equals(data.name, s.name)) {
@@ -148,7 +284,7 @@ public final class ServerListPanel extends AbstractWidget {
         FaviconTexture fav = ((OnlineServerEntryAccessor) (Object) entry).hontun$icon();
         icon = fav != null ? fav.textureLocation() : UNKNOWN_ICON;
 
-        Object[] now = {tab, selServer, subPage, shotIndex, changesOnly, log, addr, s.state(), s.motd, s.ping, s.protocol, s.players, s.version,
+        Object[] now = {tab, selServer, subPage, shotIndex, changesOnly, players, log, addr, s.state(), s.motd, s.ping, s.protocol, s.players, s.version,
                 HontunTheme.mode(), HontunTheme.version(), iw, viewH, s.ip};
         int sv = ScoutTask.version();
         if (key == null || !Arrays.equals(key, now) || Util.getMillis() - builtAt > 1000 || sv != scoutSeen) {
@@ -259,6 +395,10 @@ public final class ServerListPanel extends AbstractWidget {
         float p = easeOut((Util.getMillis() - shownAt) / (float) APPEAR_MS);
         boolean anim = p < 1;
         int hx = anim ? -1 : mx, hy = anim ? -1 : my;
+        if (mode == LAYER) {
+            g.nextStratum();
+            g.fill(0, veilY, screen.width, screen.height, (Math.round(0xB0 * p) << 24) | 0x050608);
+        }
         if (anim) {
             float cx = x + w / 2f, cy = y + h / 2f, s = 0.97f + 0.03f * p;
             g.pose().pushMatrix();
@@ -267,10 +407,16 @@ public final class ServerListPanel extends AbstractWidget {
             g.pose().scale(s, s);
             g.pose().translate(-cx, -cy);
         }
+        if (mode == LAYER && (Paint.term() || Paint.vanilla() || HontunTheme.hvanilla())) UndoBar.back(g, x, y, w, h);
         PanelPaint.frame(g, x, y, w, h);
         drawHeader(g, hx, hy);
         drawTabs(g, hx, hy);
         drawBody(g, hx, hy, delta);
+        if (mode == LAYER) {
+            boolean over = onClose(hx, hy);
+            Paint.icon(g, Paint.CLOSE, closeX(), closeY(), over ? Paint.text() : Paint.sub());
+            pointer |= over;
+        }
         if (anim) {
             PanelPaint.veil(g, x, y, w, h, 1 - p);
             g.pose().popMatrix();
@@ -412,22 +558,27 @@ public final class ServerListPanel extends AbstractWidget {
     }
 
     void scanWithBot() {
+        scan(false);
+    }
+
+    void scanAsMe() {
+        scan(true);
+    }
+
+    private void scan(boolean mine) {
         ServerData s = data;
         if (s == null) return;
-        click();
-        String error = ScoutTask.start(s);
+        String error = ScoutTask.start(s, mine);
         if (error != null) LOG.info("Bot scan did not start: {}", error);
         scoutSeen = -1;
     }
 
     void stopBot() {
-        click();
         ScoutTask.stopCurrent();
         scoutSeen = -1;
     }
 
     void botSettings() {
-        click();
         Minecraft mc = Minecraft.getInstance();
         mc.gui.setScreen(new BotSettingsScreen(mc.gui.screen()));
     }
@@ -451,6 +602,12 @@ public final class ServerListPanel extends AbstractWidget {
     void setShot(int index) {
         if (shotIndex == index) return;
         shotIndex = index;
+        click();
+    }
+
+    void showPlayers(boolean on) {
+        if (players == on) return;
+        players = on;
         click();
     }
 
@@ -488,13 +645,28 @@ public final class ServerListPanel extends AbstractWidget {
 
     @Override
     public boolean isMouseOver(double mx, double my) {
+        if (layered()) return true;
+        return onInfo(mx, my) || inside(mx, my);
+    }
+
+    private boolean inside(double mx, double my) {
         return shown && mx >= getX() && mx < getRight() && my >= getY() && my < getBottom();
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
         if (!isMouseOver(e.x(), e.y())) return false;
+        if (mode == LAYER && layered() && (!inside(e.x(), e.y()) || onClose(e.x(), e.y()) && e.button() == InputConstants.MOUSE_BUTTON_LEFT)) {
+            close();
+            click();
+            return true;
+        }
         if (e.button() != InputConstants.MOUSE_BUTTON_LEFT) return true;
+        if (onInfo(e.x(), e.y())) {
+            openLayer();
+            return true;
+        }
+        if (!shown) return true;
         try {
             press(e, doubleClick);
         } catch (Throwable t) {
@@ -551,6 +723,8 @@ public final class ServerListPanel extends AbstractWidget {
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         if (!isMouseOver(mx, my)) return false;
+        if (onInfo(mx, my)) return list != null && list.mouseScrolled(mx, my, sx, sy);
+        if (!inside(mx, my)) return true;
         scroll -= sy * 20;
         clampScroll();
         return true;

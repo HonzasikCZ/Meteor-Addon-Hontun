@@ -15,13 +15,17 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.tooltip.TooltipRenderUtil;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix3x2fStack;
 
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -37,13 +41,19 @@ public final class PixelCanvas {
     private static final int GLYPH_SHADOW_ALPHA = 0x60;
     private static final Identifier INWORLD_MENU_BACKGROUND = Identifier.withDefaultNamespace("textures/gui/inworld_menu_background.png");
     private static final Map<PixelGlyph, PixelGlyph[]> TURNED = new IdentityHashMap<>();
+    private static final Map<String, FormattedCharSequence> ORDERED = new HashMap<>();
+    private static final Map<Label, Component> LABELS = new HashMap<>();
+    private static final int MAX_ORDERED = 2048;
 
     private static double alpha = 1;
     private static boolean missLogged;
+    private static Language orderedWith;
 
     static {
         HontunRenderer.addStyleListener(PixelCanvas::reset);
     }
+
+    private record Label(String text, FontStyle style, boolean underline) {}
 
     private PixelCanvas() {}
 
@@ -288,12 +298,14 @@ public final class PixelCanvas {
         int gx = snap(x, p);
         int gy = snap(y, p);
 
+        QuadBatchState.Builder batch = QuadBatchState.builder(16);
         if (shadow) {
             int sa = Math.round(GLYPH_SHADOW_ALPHA * a / 255f);
-            if (sa > 0) runs(g, glyph, gx + u, gy + u, u, Integer.MAX_VALUE, sa << 24);
+            if (sa > 0) runs(batch, glyph, gx + u, gy + u, u, Integer.MAX_VALUE, sa << 24);
         }
 
-        runs(g, glyph, gx, gy, u, Integer.MAX_VALUE, c);
+        runs(batch, glyph, gx, gy, u, Integer.MAX_VALUE, c);
+        batch.submit(g);
     }
 
     public static void glyphColumns(PixelGlyph glyph, double x, double y, int unit, int cols, int argb) {
@@ -304,7 +316,9 @@ public final class PixelCanvas {
         if ((c >>> 24) == 0) return;
 
         int p = unit();
-        runs(g, glyph, snap(x, p), snap(y, p), Math.max(1, unit), cols, c);
+        QuadBatchState.Builder batch = QuadBatchState.builder(16);
+        runs(batch, glyph, snap(x, p), snap(y, p), Math.max(1, unit), cols, c);
+        batch.submit(g);
     }
 
     public static void glyphFit(PixelGlyph glyph, double x, double y, double w, double h, int argb, int quarterTurns) {
@@ -359,7 +373,7 @@ public final class PixelCanvas {
         return ch != '.' && ch != ' ';
     }
 
-    private static void runs(GuiGraphicsExtractor g, PixelGlyph glyph, int x, int y, int u, int cols, int argb) {
+    private static void runs(QuadBatchState.Builder batch, PixelGlyph glyph, int x, int y, int u, int cols, int argb) {
         String[] rows = glyph.rows();
         if (rows == null) return;
 
@@ -377,7 +391,7 @@ public final class PixelCanvas {
                 if (lit) {
                     if (start < 0) start = i;
                 } else if (start >= 0) {
-                    g.fill(x + start * u, y + r * u, x + i * u, y + (r + 1) * u, argb);
+                    batch.add(x + start * u, y + r * u, x + i * u, y + (r + 1) * u, argb);
                     start = -1;
                 }
             }
@@ -458,8 +472,17 @@ public final class PixelCanvas {
         pose.pushMatrix();
         pose.translate(snap(x, p), snap(y, p));
         pose.scale(p, p);
-        g.text(mc.font, text, 0, 0, c, shadow);
+        g.text(mc.font, ordered(text), 0, 0, c, shadow);
         pose.popMatrix();
+    }
+
+    private static FormattedCharSequence ordered(String text) {
+        Language language = Language.getInstance();
+        if (orderedWith != language || ORDERED.size() >= MAX_ORDERED) {
+            ORDERED.clear();
+            orderedWith = language;
+        }
+        return ORDERED.computeIfAbsent(text, t -> language.getVisualOrder(FormattedText.of(t)));
     }
 
     public static void text(RichText text, double x, double y, int argb, boolean shadow) {
@@ -492,6 +515,14 @@ public final class PixelCanvas {
     }
 
     public static Component component(RichText text, boolean underline) {
+        if (text == null || text.getSegments().size() != 1 || !RenderSystem.isOnRenderThread()) return build(text, underline);
+
+        RichTextSegment only = text.getSegments().getFirst();
+        if (LABELS.size() >= MAX_ORDERED) LABELS.clear();
+        return LABELS.computeIfAbsent(new Label(only.getText(), only.getStyle(), underline), k -> build(text, underline));
+    }
+
+    private static Component build(RichText text, boolean underline) {
         MutableComponent out = Component.empty();
         if (text == null) return out;
 
@@ -526,7 +557,7 @@ public final class PixelCanvas {
         pose.pushMatrix();
         pose.translate(snap(x, p), snap(y, p));
         pose.scale(p, p);
-        g.blitSprite(RenderPipelines.GUI_TEXTURED, id, 0, 0, wT, hT, c);
+        NineSliceState.draw(g, id, wT, hT, c);
         pose.popMatrix();
     }
 

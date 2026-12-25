@@ -40,7 +40,7 @@ public record StyledText(List<Run> runs) {
             return underlined || strikethrough;
         }
 
-        static Look of(Style style) {
+        public static Look of(Style style) {
             TextColor tc = style.getColor();
             int color = tc == null ? -1 : tc.getValue() & 0xFFFFFF;
             String name = null;

@@ -1,5 +1,8 @@
 package cz.honzasik.hontun.mixin.client.multiplayer;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import cz.honzasik.hontun.gui.screen.server.MatchLine;
 import cz.honzasik.hontun.gui.screen.server.ServerSearch;
 import cz.honzasik.hontun.gui.screen.server.ServerSearchList;
 import cz.honzasik.hontun.utils.HontunFlags;
@@ -15,7 +18,9 @@ import net.minecraft.client.gui.screens.multiplayer.ServerSelectionList;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerList;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -24,6 +29,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.List;
 import java.util.Locale;
 
 @Mixin(ServerSelectionList.OnlineServerEntry.class)
@@ -65,12 +71,14 @@ public abstract class ServerCardMixin {
             hontun$clipped = false;
             g.disableScissor();
             HontunServerCard.foreground(g, self, serverData, icon, statusIcon,
-                    hontun$index(), hontun$serverCount(), hovered, selected, mouseX, mouseY);
+                    hontun$index(), hontun$serverCount(), hovered, selected, mouseX, mouseY, hontun$reason() == null ? 2 : 1);
             HontunServerCard.selection(g, self, selected);
+            hontun$drawReason(g, self);
             return;
         }
 
         HontunServerCard.selection(g, self, selected);
+        hontun$drawReason(g, self);
 
         if (!HontunTheme.restyleEnabled()) return;
 
@@ -104,6 +112,25 @@ public abstract class ServerCardMixin {
             g.text(f, Component.literal(up), right - f.width(up), y,
                     HontunTheme.argb(0xFF, HontunTheme.textDim()), false);
         }
+    }
+
+    @WrapOperation(method = "extractContent", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/Font;split(Lnet/minecraft/network/chat/FormattedText;I)Ljava/util/List;"))
+    private List<FormattedCharSequence> hontun$roomForReason(Font font, FormattedText motd, int width, Operation<List<FormattedCharSequence>> original) {
+        List<FormattedCharSequence> lines = original.call(font, motd, width);
+        return lines.size() > 1 && hontun$reason() != null ? lines.subList(0, 1) : lines;
+    }
+
+    @Unique
+    private MatchLine hontun$reason() {
+        ServerSearch search = ServerSearch.of(screen);
+        return search == null ? null : search.reason(serverData);
+    }
+
+    @Unique
+    private void hontun$drawReason(GuiGraphicsExtractor g, ServerSelectionList.OnlineServerEntry self) {
+        MatchLine reason = hontun$reason();
+        if (reason != null) reason.draw(g, self.getContentX() + 36, self.getContentY() + 23, self.getContentRight() - 20);
     }
 
     @Unique

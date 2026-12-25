@@ -1,19 +1,26 @@
 package cz.honzasik.hontun.gui.screen.server;
 
+import cz.honzasik.hontun.bot.ScoutReason;
 import cz.honzasik.hontun.bot.ScoutTask;
+import cz.honzasik.hontun.gui.widget.HontunShapes;
 import cz.honzasik.hontun.serverlog.AddressInfo;
+import cz.honzasik.hontun.serverlog.Changes;
 import cz.honzasik.hontun.serverlog.DnsLookup;
 import cz.honzasik.hontun.serverlog.LogModel;
+import cz.honzasik.hontun.utils.ChannelPlugins;
 import cz.honzasik.hontun.utils.ServerQuery;
 import cz.honzasik.hontun.utils.HontunFlags;
 import cz.honzasik.hontun.utils.HontunGeo;
 import cz.honzasik.hontun.utils.HontunTheme;
+import cz.honzasik.hontun.utils.PackScan;
+import cz.honzasik.hontun.utils.Coordspoof;
 import cz.honzasik.hontun.utils.ServerSoftware;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.util.FormattedCharSequence;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -21,10 +28,13 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 final class PanelPages {
     static final int OVERVIEW = 0, NETWORK = 1, SERVERS = 2, HISTORY = 3;
@@ -37,6 +47,7 @@ final class PanelPages {
     private static final int MAX_CHANGES = 6;
     private static final int MAX_STEPS = 9;
     private static final int STEP_H = 12;
+    private static final int WRAP_MAX = 12;
 
     private PanelPages() {}
 
@@ -217,7 +228,7 @@ final class PanelPages {
             gap(d);
         }
         int hh = p.wide ? Math.max(90, p.viewH - filled(d)) : 90;
-        d.add(new PingBars(p.log.pings(), hh));
+        d.add(new PingBars(p, hh));
     }
 
     private static void botRow(ServerListPanel p, Doc d, int w) {
@@ -236,17 +247,21 @@ final class PanelPages {
         String sub = botStatus(p, v, other, busy);
         if (room >= 24 && !sub.isEmpty()) ServerPages.sum(head, sub, Paint.dim(), room);
         List<ScoutTask.Step> steps = v == null ? List.of() : v.steps();
-        int skip = Math.max(0, steps.size() - MAX_STEPS), rows = steps.size() - skip + (skip > 0 ? 1 : 0);
-        int body = top + bh + (rows > 0 ? 6 : 0);
-        Doc.Box card = card(body + rows * STEP_H + (rows > 0 ? 6 : top));
+        int skip = Math.max(0, steps.size() - MAX_STEPS);
+        List<Doc.Line> lines = new ArrayList<>();
+        for (int i = skip; i < steps.size(); i++) stepLines(p, v, steps.get(i), in, lines);
+        int rows = lines.size() + (skip > 0 ? 1 : 0);
+        int body = top + bh + (rows > 0 ? 6 : 0), end = body + rows * STEP_H + (rows > 0 ? 6 : top);
+        boolean mine = v != null && !running && v.why() == ScoutReason.Kind.ONLINE;
+        Doc.Box card = card(end + (mine ? bh + 6 : 0));
         card.put(head, 10, top + (bh - head.h) / 2, in);
         int y = body;
         if (skip > 0) {
             card.put(new Doc.Line(STEP_H).text(0, skip + (skip == 1 ? " earlier step" : " earlier steps"), Paint.dim(), in), 10, y, in);
             y += STEP_H;
         }
-        for (int i = skip; i < steps.size(); i++) {
-            card.put(stepLine(p, v, steps.get(i), in), 10, y, in);
+        for (Doc.Line l : lines) {
+            card.put(l, 10, y, in);
             y += STEP_H;
         }
         d.add(card);
@@ -254,6 +269,12 @@ final class PanelPages {
         Runnable act = running ? p::stopBot : blocked == null ? p::scanWithBot : null;
         d.buttons.add(new Doc.Btn(label, card, 10 + bh + gap, bw, act, running ? Paint.CLOSE : Paint.REFRESH, top));
         d.buttons.add(new Doc.Btn("", card, 10, bh, p::botSettings, Paint.CUBE, top));
+        if (mine) {
+            String use = "Use my account";
+            int uw = ServerPages.btnW(use);
+            card.put(new Doc.Line(STEP_H).text(0, "Scan this once with your own account", Paint.dim(), Math.max(20, in - uw - 8)), 10, end + (bh - STEP_H) / 2, in);
+            d.buttons.add(new Doc.Btn(use, card, 10, uw, blocked == null ? p::scanAsMe : null, Paint.PLAYERS, end));
+        }
         gap(d);
     }
 
@@ -272,7 +293,7 @@ final class PanelPages {
         return p.log.loaded() ? "not scanned yet" : "";
     }
 
-    private static Doc.Line stepLine(ServerListPanel p, ScoutTask.View v, ScoutTask.Step s, int in) {
+    private static void stepLines(ServerListPanel p, ScoutTask.View v, ScoutTask.Step s, int in, List<Doc.Line> out) {
         int icon, color, text = Paint.sub();
         switch (s.kind()) {
             case DONE -> {
@@ -299,10 +320,40 @@ final class PanelPages {
         int iw = Paint.iconW(icon);
         if (iw > 0) l.i(icon, color).sp(Paint.term() ? 6 : 5);
         String at = stepTime(s.at() - v.startedAt());
-        int tw = width(at);
-        l.t(s.text(hopLabel(p, s)), text, Math.max(20, in - l.cur - tw - 8));
-        right(l, in, at, Paint.dim());
-        return l;
+        int lead = l.cur, room = Math.max(20, in - lead - width(at) - 8);
+        String full = s.text(hopLabel(p, s));
+        boolean kick = s.kind() == ScoutTask.Kind.FAILED || full.startsWith("Kicked");
+        List<String> rows = kick ? wrapText(full, room) : List.of(full.replace('\n', ' '));
+        int n = Math.min(rows.size(), WRAP_MAX);
+        List<Component> tip = rows.size() > n ? List.of(Component.literal(full.strip())) : null;
+        for (int i = 0; i < n; i++) {
+            Doc.Line row = i == 0 ? l : new Doc.Line(STEP_H).at(lead);
+            String r = rows.get(i);
+            if (i == n - 1 && rows.size() > n) r += " …";
+            row.t(r, text, room);
+            if (i == 0) right(row, in, at, Paint.dim());
+            if (tip != null) row.tip(tip);
+            out.add(row);
+        }
+    }
+
+    private static List<String> wrapText(String s, int max) {
+        List<String> out = new ArrayList<>();
+        for (String par : s.split("\\R")) {
+            String t = par.strip();
+            if (t.isEmpty()) continue;
+            for (FormattedCharSequence seq : Paint.font().split(Paint.c(t), max)) {
+                StringBuilder b = new StringBuilder();
+                seq.accept((idx, st, cp) -> {
+                    b.appendCodePoint(cp);
+                    return true;
+                });
+                String r = b.toString().strip();
+                if (!r.isEmpty()) out.add(r);
+            }
+        }
+        if (out.isEmpty()) out.add("");
+        return out;
     }
 
     private static String stepTime(long ms) {
@@ -584,43 +635,76 @@ final class PanelPages {
 
     private static final class PingBars extends Doc.Item {
         private final List<LogModel.Ping> pings;
-        private final int peak, avg;
-        private final Doc.Line head, foot;
+        private final boolean players;
+        private final int peak, avg, now, lost;
+        private final Doc.Span[] tabs = new Doc.Span[2];
+        private final int[] tabX = new int[2], tabW = new int[2];
+        private final Doc.Line head = new Doc.Line(10), foot = new Doc.Line(10);
 
-        PingBars(List<LogModel.Ping> pings, int h) {
-            this.pings = pings;
+        PingBars(ServerListPanel p, int h) {
+            pings = p.log.pings();
+            players = p.players;
             this.h = h;
             long sum = 0;
-            int top = 0;
+            int top = 0, n = 0, last = -1, miss = 0;
             for (LogModel.Ping q : pings) {
-                sum += q.ms();
-                top = Math.max(top, q.ms());
+                if (q.failed()) {
+                    miss++;
+                    continue;
+                }
+                int v = value(q);
+                if (v < 0) continue;
+                sum += v;
+                n++;
+                last = v;
+                top = Math.max(top, v);
             }
             peak = top;
-            avg = pings.isEmpty() ? 0 : (int) Math.round(sum / (double) pings.size());
-            head = ServerPages.head("Ping history");
-            foot = new Doc.Line(10);
-            if (pings.isEmpty()) foot.text(0, "No answers logged yet", Paint.dim());
-            else foot.text(0, pings.size() == 1 ? "last refresh" : "last " + pings.size() + " refreshes", Paint.dim());
+            now = last;
+            lost = miss;
+            avg = n == 0 ? 0 : (int) Math.round(sum / (double) n);
+            String[] names = {"Ping", "Players"};
+            int[] least = {44, 56};
+            int at = 9, sides = HontunTheme.modern2() ? 24 : 16;
+            for (int i = 0; i < 2; i++) {
+                boolean on = i == 1;
+                tabX[i] = at;
+                tabW[i] = Math.max(least[i], width(names[i]) + sides);
+                at += tabW[i] + 4;
+                tabs[i] = new Doc.Span(0, Paint.c(names[i]), 0, Doc.BOX).on(() -> p.showPlayers(on));
+            }
+            foot.at(0);
+            if (pings.isEmpty()) {
+                foot.t("No answers logged yet", Paint.dim());
+                return;
+            }
+            foot.t(pings.size() == 1 ? "last refresh" : "last " + pings.size() + " refreshes", Paint.dim());
+            if (lost > 0) foot.sp(12).box(foot.cur, 5, 5, Paint.red()).sp(8).t(lost == 1 ? "no answer once" : "no answer " + lost + " times", Paint.dim());
+        }
+
+        private int value(LogModel.Ping q) {
+            return players ? q.online() : q.ms();
         }
 
         @Override
         void measure(int width) {
             head.x = 10;
-            head.y = 8;
+            head.y = 9;
             head.w = width - 20;
             foot.x = 10;
             foot.y = h - 16;
             foot.w = width - 20;
-            if (head.spans.size() > 1 || pings.isEmpty()) return;
-            String a = "avg " + avg + " ms", b = "peak " + peak;
-            int bw = width(b), aw = width(a), bx = width - 20 - bw, ax = bx - 4 - aw;
-            if (ax <= head.cur) return;
-            head.text(ax, a, Paint.sub());
-            head.text(bx, b, Paint.dim());
+            if (!head.spans.isEmpty() || now < 0) return;
+            boolean stale = !pings.isEmpty() && pings.getLast().failed();
+            String a = players ? (stale ? "last " : "now ") + number(now) : "avg " + avg + " ms", b = "peak " + number(peak);
+            int bw = width(b), aw = width(a), bx = width - 20 - bw, ax = bx - 8 - aw, from = tabX[1] + tabW[1] - 2;
+            if (ax > from) {
+                head.text(ax, a, players ? Paint.text() : Paint.sub());
+                head.text(bx, b, Paint.dim());
+            } else if (width - 20 - aw > from) head.text(width - 20 - aw, a, players ? Paint.text() : Paint.sub());
         }
 
-        private int max() { return Math.max(60, Math.round(peak * 1.15f)); }
+        private int max() { return players ? Math.max(10, Math.round(peak * 1.06f)) : Math.max(60, Math.round(peak * 1.15f)); }
 
         private int slot() {
             return Math.min(11, Math.max(2, (w - 20) / Math.max(1, pings.size()) - 2)) + 2;
@@ -631,25 +715,56 @@ final class PanelPages {
             return x + w - 10 - n * s + 2 + i * s;
         }
 
+        private boolean onTab(int i, int ox, int oy, int mx, int my) {
+            int tx = ox + x + tabX[i], ty = oy + y + 6;
+            return mx >= tx && mx < tx + tabW[i] && my >= ty && my < ty + 16;
+        }
+
         @Override
         void draw(GuiGraphicsExtractor g, int ox, int oy, int mx, int my) {
             int bx = ox + x, by = oy + y;
             Paint.panel(g, bx, by, w, h);
+            for (int i = 0; i < 2; i++) {
+                boolean on = players == (i == 1);
+                PanelPaint.row(g, bx + tabX[i], by + 6, tabW[i], 16, on, onTab(i, ox, oy, mx, my));
+                Component c = tabs[i].text;
+                Paint.text(g, c, bx + tabX[i] + (tabW[i] - Paint.w(c)) / 2, by + 10, on ? Paint.acc() : Paint.dim());
+            }
             head.draw(g, bx, by, -1, -1);
             foot.draw(g, bx, by, -1, -1);
             int base = by + h - 22, span = h - 54, bw = slot() - 2, max = max();
             if (span <= 4) return;
+            HontunShapes.Batch b = new HontunShapes.Batch(g);
             for (int i = 0; i < 3; i++) {
                 int gy = base - Math.round(span * i / 2f);
-                g.fill(bx + 10, gy, bx + w - 10, gy + 1, PanelPaint.barGrid());
+                b.fill(bx + 10, gy, bx + w - 10, gy + 1, PanelPaint.barGrid());
             }
+            int red = Paint.red(), now = newest();
             for (int i = 0; i < pings.size(); i++) {
-                int ms = pings.get(i).ms(), bh = Math.max(3, Math.round(span * ms / (float) max)), lx = ox + left(i);
-                boolean last = i == pings.size() - 1, high = ms > avg * 1.25f;
-                int col = PanelPaint.bar(last, high);
-                if (over(i, ox, oy, mx, my)) col = Paint.mix(col, 0xFFFFFFFF, 0.25f);
-                g.fill(lx, base - bh, lx + bw, base, col);
+                LogModel.Ping q = pings.get(i);
+                int lx = ox + left(i);
+                boolean over = over(i, ox, oy, mx, my);
+                if (q.failed()) {
+                    b.fill(lx, base - span + 4, lx + bw, base, (over ? 0x48000000 : 0x26000000) | red & 0xFFFFFF);
+                    b.fill(lx, base - 3, lx + bw, base, red);
+                    continue;
+                }
+                int v = value(q);
+                if (v < 0) {
+                    b.fill(lx, base - 1, lx + bw, base, Paint.dim());
+                    continue;
+                }
+                int bh = Math.max(players ? 1 : 3, Math.round(span * Math.min(1f, v / (float) max)));
+                int col = PanelPaint.bar(i == now, players || v > avg * 1.25f);
+                if (over) col = Paint.mix(col, 0xFFFFFFFF, 0.25f);
+                b.fill(lx, base - bh, lx + bw, base, col);
             }
+            b.flush();
+        }
+
+        private int newest() {
+            for (int i = pings.size() - 1; i >= 0; i--) if (!pings.get(i).failed()) return i;
+            return -1;
         }
 
         private boolean over(int i, int ox, int oy, int mx, int my) {
@@ -659,18 +774,43 @@ final class PanelPages {
 
         @Override
         Doc.Span spanAt(int ox, int oy, int mx, int my) {
+            for (int i = 0; i < 2; i++) if (onTab(i, ox, oy, mx, my)) return tabs[i];
             for (int i = 0; i < pings.size(); i++) {
-                if (!over(i, ox, oy, mx, my)) continue;
-                LogModel.Ping q = pings.get(i);
-                Doc.Span s = new Doc.Span(0, Component.empty(), 0, Doc.BOX);
-                ZonedDateTime t = time(q.at());
-                return s.tip(List.of(Paint.c(q.ms() + " ms"), Paint.c(day(q.at()) + " " + t.format(HM))));
+                if (over(i, ox, oy, mx, my)) return new Doc.Span(0, Component.empty(), 0, Doc.BOX).tip(tip(i));
             }
             return null;
         }
 
+        private Doc.Tip tip(int i) {
+            LogModel.Ping q = pings.get(i);
+            Doc.Tip t = new Doc.Tip();
+            if (!q.failed()) {
+                t.line().text(0, moment(q.at()), Paint.text());
+                t.line().text(0, q.ms() + " ms", players ? Paint.dim() : Paint.sub());
+                t.line().text(0, q.online() < 0 ? "Player count hidden" : ServerPages.plural(q.online(), "player", "players") + (q.max() > 0 ? " of " + q.max() : ""),
+                        players ? Paint.sub() : Paint.dim());
+                return t;
+            }
+            int from = i, to = i;
+            while (from > 0 && pings.get(from - 1).failed()) from--;
+            while (to < pings.size() - 1 && pings.get(to + 1).failed()) to++;
+            t.line().text(0, moment(pings.get(from).at()), Paint.text());
+            int n = to - from + 1;
+            t.line().text(0, n == 1 ? "No answer" : "No answer for " + n + " refreshes", Paint.red());
+            t.line().text(0, to == pings.size() - 1 ? "No answer since then" : "Back after about " + duration(pings.get(to + 1).at() - pings.get(from).at()), Paint.dim());
+            return t;
+        }
+
+        private static String moment(long at) {
+            return day(at) + ", " + time(at).format(HM);
+        }
+
         @Override
-        String copy() { return pings.isEmpty() ? "" : "Ping history avg " + avg + " ms, peak " + peak + " ms"; }
+        String copy() {
+            if (now < 0) return "";
+            String s = players ? "Players " + now + ", peak " + peak : "Ping history avg " + avg + " ms, peak " + peak + " ms";
+            return lost > 0 ? s + ", no answer " + lost + "x" : s;
+        }
     }
 
     private static final class RouteDots extends Doc.Item {
@@ -958,19 +1098,22 @@ final class PanelPages {
         hostPath(p, d, w, e);
         d.add(new Doc.Gap(4));
         datePicker(p, d, w, idx, shots, s);
-        subTabs(p, d, w);
+        LogModel.Shot older = idx < shots - 1 ? e.shotAt(idx + 1) : null;
+        List<Changes.Change> diff = older == null ? List.of() : Changes.between(older, s, false);
+        if (!diff.isEmpty()) changedCard(d, w, older, diff);
+        subTabs(p, d, w, diff);
 
         switch (p.subPage) {
             case 1 -> sSoftware(d, w, s);
             case 2 -> sAnticheat(d, w, s);
             case 3 -> sVersion(d, w, s);
-            case 4 -> sPlugins(p, d, w, s);
+            case 4 -> sPlugins(p, d, w, s, diff);
             case 5 -> sPlayers(p, d, w, s);
-            case 6 -> sWorld(p, d, w, s);
+            case 6 -> sWorld(p, d, w, e, s, idx == 0);
             case 7 -> sConnection(p, d, w, e, s);
             case 8 -> sChannels(p, d, w, s);
             case 9 -> sCookies(p, d, w, s);
-            default -> sOverview(p, d, w, e, s);
+            default -> sOverview(p, d, w, e, s, diff);
         }
     }
 
@@ -1008,11 +1151,93 @@ final class PanelPages {
         d.add(new Doc.Gap(6));
     }
 
-    private static void subTabs(ServerListPanel p, Doc d, int w) {
+    private static Changes.Change of(List<Changes.Change> diff, Changes.Kind kind) {
+        for (Changes.Change c : diff) if (c.kind() == kind) return c;
+        return null;
+    }
+
+    private static String fit(List<String> names, int max) {
+        String out = "";
+        for (int i = 0; i < names.size(); i++) {
+            String next = i == 0 ? names.get(i) : out + ", " + names.get(i);
+            int left = names.size() - i - 1;
+            if (i > 0 && width(left > 0 ? next + " +" + left : next) > max) return out + " +" + (left + 1);
+            out = next;
+        }
+        return out;
+    }
+
+    private static int side(Doc.Line l, int icon, int color, List<String> names, int max) {
+        if (names.isEmpty()) return 0;
+        int iw = Paint.iconW(icon);
+        if (iw > 0) l.i(icon, color).sp(4);
+        else l.t(icon == Paint.PLUS ? "+ " : "- ", color);
+        int room = Math.max(20, max - iw - 4);
+        l.t(fit(names, room), color, room);
+        l.last().tip(List.of(Paint.c(icon == Paint.PLUS ? "New plugins" : "Plugins that are gone"), Paint.c(String.join(", ", names.subList(0, Math.min(60, names.size()))))));
+        return 1;
+    }
+
+    private static void changedCard(Doc d, int w, LogModel.Shot older, List<Changes.Change> diff) {
+        int in = w - 18, n = 0;
+        List<String> other = new ArrayList<>();
+        for (Changes.Change c : diff) {
+            n += c.count();
+            if (c.kind() != Changes.Kind.PLUGINS) for (ChangeText.Part part : ChangeText.brief(c)) other.add(part.text());
+        }
+        Changes.Change plugins = of(diff, Changes.Kind.PLUGINS);
+        int rows = (plugins == null ? 0 : 1) + (other.isEmpty() ? 0 : 1);
+        Doc.Box box = card(22 + 13 * rows);
+        String many = ServerPages.plural(n, "change", "changes");
+        Doc.Line top = new Doc.Line(10).text(0, "Changed s" + OverviewExtras.since(older.at()).substring(1), Paint.text(), Math.max(20, in - width(many) - 8));
+        right(top, in, many, Paint.dim());
+        box.put(top, 9, 5, in);
+        int y = 18;
+        if (plugins != null) {
+            Doc.Line l = new Doc.Line(10).at(0);
+            boolean both = !plugins.added().isEmpty() && !plugins.removed().isEmpty();
+            int gone = both ? Math.min(in / 2 - 8, 14 + width(String.join(", ", plugins.removed().subList(0, Math.min(20, plugins.removed().size()))))) : 0;
+            side(l, Paint.PLUS, Paint.green(), plugins.added(), in - gone - (both ? 10 : 0));
+            if (both) l.sp(10);
+            side(l, Paint.MINUS, Paint.red(), plugins.removed(), in - l.cur);
+            box.put(l, 9, y, in);
+            y += 13;
+        }
+        if (!other.isEmpty()) {
+            Doc.Line l = new Doc.Line(10).at(0);
+            if (Paint.iconW(Paint.REFRESH) > 0) l.i(Paint.REFRESH, Paint.yellow()).sp(4);
+            l.t(fit(other, in - l.cur), Paint.yellow(), in - l.cur);
+            List<Component> tip = new ArrayList<>(List.of(Paint.c("Other changes")));
+            for (String s : other) tip.add(Paint.c(ServerPages.cap(s)));
+            l.last().tip(tip);
+            box.put(l, 9, y, in);
+        }
+        d.add(box);
+        d.add(new Doc.Gap(7));
+    }
+
+    private static ChangeText.Badge changes(Map<ServerInfoScreen.Page, ChangeText.Badge> pages, int sub) {
+        ServerInfoScreen.Page page = switch (sub) {
+            case 1 -> ServerInfoScreen.Page.SOFTWARE;
+            case 2 -> ServerInfoScreen.Page.ANTICHEAT;
+            case 3 -> ServerInfoScreen.Page.VERSION;
+            case 4 -> ServerInfoScreen.Page.PLUGINS;
+            case 6 -> ServerInfoScreen.Page.WORLD;
+            case 7 -> ServerInfoScreen.Page.CONNECTION;
+            case 8 -> ServerInfoScreen.Page.CHANNELS;
+            default -> null;
+        };
+        return page == null ? null : pages.get(page);
+    }
+
+    private static void subTabs(ServerListPanel p, Doc d, int w, List<Changes.Change> diff) {
+        Map<ServerInfoScreen.Page, ChangeText.Badge> pages = ChangeText.pages(diff);
         int gap = Paint.term() ? 8 : 10, x = 0;
         Doc.Line line = new Doc.Line(13).at(0);
         for (int i = 0; i < SUB.length; i++) {
-            int tw = width(SUB[i]);
+            ChangeText.Badge moved = changes(pages, i);
+            String count = i == 4 && moved != null ? " " + (moved.added() + moved.removed()) : "";
+            int lw = width(SUB[i]), tw = lw + (count.isEmpty() ? 0 : width(count));
             if (x > 0 && x + tw > w) {
                 d.add(line);
                 line = new Doc.Line(13).at(0);
@@ -1020,7 +1245,8 @@ final class PanelPages {
             }
             boolean on = i == p.subPage;
             int page = i;
-            line.text(x, SUB[i], on ? Paint.acc() : Paint.dim()).last().on(() -> p.setSubPage(page));
+            line.text(x, SUB[i], on ? Paint.acc() : moved != null ? Paint.yellow() : Paint.dim()).last().on(() -> p.setSubPage(page));
+            if (!count.isEmpty()) line.text(x + lw, count, moved.color()).last().on(() -> p.setSubPage(page));
             x += tw + gap;
         }
         d.add(line);
@@ -1040,7 +1266,7 @@ final class PanelPages {
         return confidence == null || confidence.isBlank() ? null : confidence.toLowerCase(Locale.ROOT).replace(" confidence", "");
     }
 
-    private static void sOverview(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e, LogModel.Shot s) {
+    private static void sOverview(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e, LogModel.Shot s, List<Changes.Change> diff) {
         boolean soft = LogModel.softwareKnown(s.software());
         int kw = ServerPages.t6(88, 88, 88, 88, 88, 90), y = 4, rows = 0;
         Doc.Box c = kvCard();
@@ -1074,7 +1300,7 @@ final class PanelPages {
         endCard(d, c, rows);
 
         gap(d);
-        pluginSummary(p, d, w, s);
+        pluginSummary(p, d, w, s, diff);
         if (!s.players().isEmpty()) {
             gap(d);
             counted(d, w, "Players seen", s.players().size(), "latest first");
@@ -1082,19 +1308,27 @@ final class PanelPages {
         }
     }
 
-    private static void pluginSummary(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+    private static void pluginSummary(ServerListPanel p, Doc d, int w, LogModel.Shot s, List<Changes.Change> diff) {
         if (s.pluginsAt() <= 0) {
             sec(d, w, "Plugins", "not scanned on this join");
             return;
         }
         List<String> names = new ArrayList<>(s.plugins());
+        Changes.Change plugins = of(diff, Changes.Kind.PLUGINS);
+        Set<String> added = new TreeSet<>(String.CASE_INSENSITIVE_ORDER), gone = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (plugins != null) {
+            added.addAll(plugins.added());
+            gone.addAll(plugins.removed());
+        }
+        int now = names.size();
+        names.addAll(gone);
         names.sort(String.CASE_INSENSITIVE_ORDER);
         if (names.isEmpty()) {
             sec(d, w, "Plugins", "none found");
             return;
         }
-        counted(d, w, "Plugins", names.size(), "from " + day(s.pluginsAt()));
-        grid(d, w, names, p.wide ? 3 : 2, true);
+        counted(d, w, "Plugins", now, "from " + day(s.pluginsAt()));
+        grid(d, w, names, p.wide ? 3 : 2, true, added, gone);
     }
 
     private static void sSoftware(Doc d, int w, LogModel.Shot s) {
@@ -1146,8 +1380,8 @@ final class PanelPages {
         endCard(d, c, rows);
     }
 
-    private static void sPlugins(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
-        pluginSummary(p, d, w, s);
+    private static void sPlugins(ServerListPanel p, Doc d, int w, LogModel.Shot s, List<Changes.Change> diff) {
+        pluginSummary(p, d, w, s, diff);
     }
 
     private static void sPlayers(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
@@ -1159,7 +1393,7 @@ final class PanelPages {
         grid(d, w, s.players(), p.wide ? 3 : 2, false);
     }
 
-    private static void sWorld(ServerListPanel p, Doc d, int w, LogModel.Shot s) {
+    private static void sWorld(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e, LogModel.Shot s, boolean latest) {
         int kw = ServerPages.t6(120, 120, 116, 120, 120, 120), y = 4, rows = 0;
         Doc.Box c = kvCard();
         kv(c, y, w, "Dimension", kw, s.world().isBlank() ? "unknown" : s.world(), null);
@@ -1174,12 +1408,48 @@ final class PanelPages {
         rows++;
         kv(c, y += ROW, w, "Hardcore", kw, s.hardcore() < 0 ? "unknown" : s.hardcore() == 1 ? "yes" : "no", null);
         rows++;
+        String veil = Coordspoof.fromSnapshot(s.plugins(), s.channelNames());
+        if (veil != null) {
+            kv(c, y += ROW, w, "Coord spoof", kw).t("Yes", Paint.red(), Math.max(20, w - 20 - kw));
+            rows++;
+        }
         endCard(d, c, rows);
         if (!s.levels().isEmpty()) {
             gap(d);
             counted(d, w, "Dimensions", s.levels().size(), "sent at login");
             grid(d, w, s.levels(), p.wide ? 2 : 1, false);
         }
+        mapIds(p, d, w, e, latest ? Long.MAX_VALUE : s.at());
+    }
+
+    private static void mapIds(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e, long until) {
+        List<LogModel.MapId> maps = new ArrayList<>();
+        for (LogModel.MapId m : e.maps) if (m.firstAt() <= until) maps.add(m);
+        if (maps.isEmpty()) return;
+        maps.sort(Comparator.comparing(LogModel.MapId::world).thenComparing(Comparator.comparingLong(LogModel.MapId::lastAt).reversed()));
+        gap(d);
+        counted(d, w, "Map IDs", maps.size(), "sent to map mods");
+        int kw = 60, y = 4 - ROW, rows = 0;
+        for (LogModel.MapId m : maps) kw = Math.max(kw, width(shortWorld(m.world())) + 12);
+        kw = Math.min(kw, (w - 20) / 2);
+        Doc.Box c = kvCard();
+        String world = "";
+        Set<String> current = new HashSet<>();
+        for (LogModel.MapId m : maps) {
+            boolean same = m.world().equals(world), old = !current.add(m.world() + Changes.number(m.id()));
+            world = m.world();
+            Doc.Line l = kv(c, y += ROW, w, same ? "" : shortWorld(world), kw);
+            String when = old ? "until " + day(m.lastAt()) : "since " + day(m.firstAt());
+            int room = w - 20 - kw, tail = width(when) + ServerPages.kvGap();
+            copy(l, p, m.id(), Math.max(20, room - (tail < room / 2 ? tail : 0)));
+            if (tail < room / 2) l.sp(ServerPages.kvGap()).t(when, Paint.dim(), Math.max(20, w - 20 - l.cur));
+            rows++;
+        }
+        endCard(d, c, rows);
+    }
+
+    private static String shortWorld(String world) {
+        return world.startsWith("minecraft:") ? world.substring(10) : world;
     }
 
     private static void sConnection(ServerListPanel p, Doc d, int w, LogModel.ServerEntry e, LogModel.Shot s) {
@@ -1216,8 +1486,28 @@ final class PanelPages {
                 kv(pc, y2 += ROW, w, "How we know", pkw, ServerPages.cap(pack.why()), null);
                 r2++;
             }
+            PackScan.Result sc = packScan(pack.url());
+            if (sc != null && sc.state() == PackScan.State.DONE) {
+                kv(pc, y2 += ROW, w, "Plugin", pkw, sc.plugin() == null || sc.plugin().isBlank() ? "not a known pack plugin" : sc.plugin(), null);
+                r2++;
+                if (sc.warning()) {
+                    List<Component> tip = new ArrayList<>();
+                    tip.add(Paint.c("This pack looks malicious"));
+                    for (String warn : sc.warnings()) tip.add(Paint.c("- " + ServerPages.cap(warn)));
+                    kv(pc, y2 += ROW, w, "Exploit", pkw).t("Yes", Paint.red(), Math.max(20, w - 20 - pkw)).last().tip(tip);
+                    r2++;
+                }
+            }
             endCard(d, pc, r2);
             d.add(new Doc.Gap(4));
+        }
+    }
+
+    private static PackScan.Result packScan(String url) {
+        try {
+            return PackScan.get(url, null);
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -1244,7 +1534,19 @@ final class PanelPages {
     }
 
     private static void grid(Doc d, int w, List<String> names, int cols, boolean flags) {
+        grid(d, w, names, cols, flags, Set.of(), Set.of());
+    }
+
+    private static void grid(Doc d, int w, List<String> names, int cols, boolean flags, Set<String> added, Set<String> gone) {
         int n = names.size(), per = (n + cols - 1) / cols, colw = (w - 16) / cols, iw = Paint.iconW(Paint.ANTICHEAT);
+        int[] need = new int[cols];
+        for (int i = 0; flags && i < n; i++) {
+            String s = names.get(i);
+            int own = gone.contains(s) ? Paint.w(Paint.c(OverviewExtras.gone(s))) + width(" gone")
+                    : width(s) + (iw > 0 && !"Other".equals(ServerPages.category(s)) ? iw + 4 : 0);
+            need[i / per] = Math.max(need[i / per], own);
+        }
+        Doc.Col[] at = Doc.cols(need, colw, w - 24, 8);
         Doc.Box box = card(per * 12 + 14);
         for (int r = 0; r < per; r++) {
             Doc.Line l = new Doc.Line(12);
@@ -1253,11 +1555,15 @@ final class PanelPages {
                 if (i >= n) continue;
                 String s = names.get(i), cat = flags ? ServerPages.category(s) : "Other";
                 boolean hot = !"Other".equals(cat);
-                l.at(10 + c * colw).t(s, hot ? Paint.acc() : Paint.sub(), Math.max(20, colw - 8 - (hot && iw > 0 ? iw + 4 : 0)));
-                if (!hot) continue;
-                Doc.Tip tip = Doc.Tip.of(List.of(Paint.c(s), Paint.c(cat)));
-                l.last().tip(tip);
-                if (iw > 0) {
+                if (!gone.isEmpty() && gone.contains(s)) {
+                    l.at(10 + at[c].x()).r(Paint.c(OverviewExtras.gone(s)), Paint.red(), Math.max(20, at[c].room() - width(" gone")));
+                    l.t(" gone", Paint.dim());
+                    continue;
+                }
+                boolean fresh = !added.isEmpty() && added.contains(ChannelPlugins.canonical(s));
+                Doc.Tip tip = hot ? Doc.Tip.of(List.of(Paint.c(s), Paint.c(cat))) : null;
+                l.at(10 + at[c].x()).t(s, fresh ? Paint.green() : hot ? Paint.acc() : Paint.sub(), Math.max(20, at[c].room() - (hot && iw > 0 ? iw + 4 : 0))).last().tip(tip);
+                if (hot && iw > 0) {
                     l.sp(4).i(Paint.ANTICHEAT, Paint.acc());
                     l.last().tip(tip);
                 }

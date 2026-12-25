@@ -302,7 +302,6 @@ public abstract class WMultiSelect<T> extends WVerticalList {
 
                 && click.button() == MOUSE_BUTTON_LEFT
 
-                && !used
                 && !checkbox.mouseOver
             ) {
                 checkbox.setChecked(!checkbox.checked);

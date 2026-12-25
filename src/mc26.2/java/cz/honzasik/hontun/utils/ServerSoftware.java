@@ -8,6 +8,7 @@ import com.mojang.brigadier.tree.CommandNode;
 import cz.honzasik.hontun.mixin.network.software.EntityEventPacketAccessor;
 import cz.honzasik.hontun.mixin.network.software.MoveEntityPacketAccessor;
 import cz.honzasik.hontun.mixin.network.software.RotateHeadPacketAccessor;
+import io.netty.buffer.Unpooled;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -18,6 +19,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.RegistrySynchronization;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -57,11 +59,15 @@ import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
 import net.minecraft.network.protocol.game.ClientboundServerDataPacket;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
+import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetChunkCacheCenterPacket;
+import net.minecraft.network.protocol.game.ClientboundSetCursorItemPacket;
 import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
 import net.minecraft.network.protocol.game.ClientboundSetSimulationDistancePacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
@@ -158,7 +164,7 @@ public final class ServerSoftware {
     public record Note(String text, Origin origin, String config) {}
 
     public record Result(String software, Family family, String brand, String proxy, String confidence,
-                         List<Evidence> evidence, List<Note> notes, Origin nameOrigin, String nameConfig) {}
+                         List<Evidence> evidence, List<Note> notes, Origin nameOrigin, String nameConfig, ProxySigns.Info proxyInfo) {}
 
     private static final class Notes {
         final List<Note> list = new ArrayList<>();
@@ -253,6 +259,7 @@ public final class ServerSoftware {
     private static final String CFG_LOOHP_MAXP = "LOOHP Limbo server.properties max-players (default -1, shows it)";
     private static final String CFG_BLADEREN = "leaves.yml settings.protocol.bladeren.protocol (default true, shows it)";
     private static final String CFG_LEAVES_EMPTY = "leaves.yml settings.protocol.bladeren.protocol and every other protocol turned off (default on, hides it), plus the Leaves brand from leaves.yml settings.misc.server-mod-name";
+    private static final String CFG_HORIZON_REGISTER = "Horizon's config protocols carpet/xaeromap (both default false, shows it; an enabled one fills the list)";
     private static final String CFG_DIVINE_REGISTER = "divinemc.yml network.protocols appleskin/jade/xaeromap/syncmatica (all default false, shows it; any enabled one fills the list)";
     private static final String CFG_DIVINE_COMMAND = CFG_TAB_COMPLETE + "; otherwise both commands.yml aliases divinemc and divinemc:divinemc must be emptied";
     private static final String CFG_DIVINE_BRAND = "DivineMC purpur.yml settings.rebrand.f3-name (default \"DivineMC\", shows it; colour codes in it hide it)";
@@ -264,14 +271,27 @@ public final class ServerSoftware {
     private static final String CFG_PROXY_COMMANDS = "velocity.toml [advanced] announce-proxy-commands (default true, shows it)";
     private static final String CFG_VIA_DETAILS = "ViaVersion config.yml (viaversion.yml on ViaProxy) send-server-details (default true, shows it)";
     private static final String CFG_VF_LIMBO = "veloflame.toml [limbo] enabled (default true) and always-active (default false: only while under attack); its brand comes from [limbo] server-brand";
+    private static final String CFG_WIND_BEAT = "windspigot.yml settings.modern-keep-alive (default false, hides it)";
+    private static final String CFG_PANDA_CLOCK = "pandaspigot.yml timeUpdateFrequency (default 100 in DashSpigot and in PandaSpigot from before 2026-09-29, shows it)";
 
     private enum JoinMessage { NONE, LITERAL, TRANSLATED, CUSTOM }
 
     public static final List<String> PAPER_FORKS = List.of("Paper", "Purpur", "Folia", "Canvas", "FlameMC", "Leaf", "DivineMC",
             "Pufferfish", "UniverseSpigot", "Leaves", "Pluto", "AdvancedSlimePaper", "Gale", "SparklyPaper",
-            "ShreddedPaper", "Plazma", "GolemPaper");
+            "ShreddedPaper", "Plazma", "GolemPaper", "Luminol", "Lophine", "Kaiiju", "Sakura", "Horizon", "MultiPaper",
+            "Mint", "Foldenor", "Yatopia", "Tuinity", "Airplane", "Akarin", "PandaSpigot", "WindSpigot", "NachoSpigot", "TacoSpigot", "SportPaper",
+            "FlamePaper", "KigPaper", "BurritoSpigot", "DashSpigot", "IonSpigot", "SternalSpigot", "PulseSpigot", "ArcadePaper", "CloudSpigot");
+    private static final Set<String> BARE_SPAWN_FORKS = Set.of("FlamePaper", "KigPaper", "NachoSpigot", "WindSpigot", "SportPaper", "DashSpigot", "SternalSpigot");
 
     private static final Set<Family> MODDED_VANILLA = Set.of(Family.FABRIC, Family.QUILT, Family.FORGE, Family.NEOFORGE);
+    private static final int PROTO_1_8 = 47;
+    private static final int PROTO_1_12_2 = 340;
+    private static final int PROTO_1_13 = 393;
+    private static final int PROTO_1_16 = 735;
+    private static final int PROTO_1_17 = 755;
+    private static final int PROTO_1_17_1 = 756;
+    private static final int PROTO_1_18_2 = 758;
+    private static final int PROTO_1_19_3 = 761;
     private static final int PROTO_1_20_1 = 763;
     private static final int PROTO_1_20_2 = 764;
     private static final int PROTO_1_20_3 = 765;
@@ -284,6 +304,7 @@ public final class ServerSoftware {
     private static final int PURPUR_MIN_PACKETS = 15;
     private static final double PURPUR_MIN_RATE = 10.0;
     private static final int FABRIC_API_PING = 0xFAB71C;
+    private static final int FUSE_DATA_ID = 8;
     private static final long SNAPSHOT_WINDOW_MS = 50;
     private static final long RESPAWN_WINDOW_MS = 250;
     private static final long RESYNC_WINDOW_MS = 50;
@@ -294,13 +315,34 @@ public final class ServerSoftware {
     private static final long RAIN_FLIP_WINDOW_MS = 1500;
     private static final Pattern VIAPROXY_BRAND = Pattern.compile("^ViaProxy \\((.+?)\\) -> (.*) \\(([^()]+)\\)$");
     private static final String GATE_SUFFIX = " (Gate by Minekube)";
-    private static final Map<String, String> LINEAGE = Map.of(
-            "Plazma", "Purpur",
-            "DivineMC", "Purpur",
-            "Canvas", "Folia",
-            "FlameMC", "Canvas",
-            "Pluto", "Pufferfish",
-            "ShreddedPaper", "Purpur");
+    private static final List<String> MODDED_WORDS = List.of("forge", "fml", "fabric", "quilt", "sponge");
+    private static final Set<String> PLAIN_BRANDS = Set.of("vanilla", "forge", "neoforge", "fabric", "quilt", "sponge", "spongevanilla");
+    private static final Pattern VERSION_AFTER = Pattern.compile(" \\d+(?:\\.\\d+){1,2}");
+    private static final Pattern BUNGEE_RANGE = Pattern.compile(" [\\d.]+\\.x-[\\d.]+\\.x");
+    private static final Pattern VELOCITY_RANGE = Pattern.compile(" 1\\.7\\.2-[\\d.-]+");
+    private static final Pattern FORK_BRAND = Pattern.compile("(?i)[a-z][a-z0-9_-]{0,20}(?:spigot|paper|bukkit)[0-9x]{0,3}");
+    private static final Pattern LOADER_PING = Pattern.compile("^(forge|neoforge|fabric|quilt) \\d+(?:\\.\\d+)+$");
+    private static final Pattern FORK_SUFFIX = Pattern.compile("^(.*) \\(([A-Za-z][A-Za-z0-9_.-]{1,31})\\)$");
+    private static final Pattern PROXY_WORD = Pattern.compile("(?i)velocity|proxy");
+    private static final List<String> SUFFIX_PROXIES = List.of("PaperProxy", "ZenithProxy");
+    private static final List<String> PING_PROXIES = List.of("VeloFlame", "Velocity-CTD", "Velocity", "NullCordX", "BungeeCord", "Waterfall", "Travertine",
+            "FlameCord", "BotFilter", "HexaCord", "PaperProxy", "ZenithProxy", "Infrarust");
+    private static final Set<String> BUNGEE_FAMILY = Set.of("BungeeCord", "Waterfall", "Travertine", "FlameCord", "BotFilter", "HexaCord", "NullCordX");
+    private static final Map<String, String> LINEAGE = Map.ofEntries(
+            Map.entry("Plazma", "Purpur"),
+            Map.entry("DivineMC", "Purpur"),
+            Map.entry("Canvas", "Folia"),
+            Map.entry("FlameMC", "Canvas"),
+            Map.entry("Pluto", "Pufferfish"),
+            Map.entry("ShreddedPaper", "Purpur"),
+            Map.entry("Luminol", "Folia"),
+            Map.entry("Lophine", "Luminol"),
+            Map.entry("Kaiiju", "Folia"),
+            Map.entry("Mint", "Folia"),
+            Map.entry("Foldenor", "Folia"),
+            Map.entry("Horizon", "Purpur"),
+            Map.entry("MultiPaper", "Purpur"),
+            Map.entry("DashSpigot", "PandaSpigot"));
     private static final Map<String, Integer> LATE_REGISTRY_PROTOCOL = Map.of(
             "world_clock", PROTO_1_21_11,
             "zombie_nautilus_variant", 771,
@@ -308,15 +350,24 @@ public final class ServerSoftware {
             "frog_variant", 768,
             "instrument", PROTO_1_21,
             "painting_variant", 766);
+    private static final Set<String> SCRATCH_SOFTWARE = Set.of("MCHPRS", "Cuberite", "Glowstone", "bareiron", "Obsidian", "flying-squid", "Hyperion", "FerrumC", "SteelMC", "Pumpkin", "Minestom", "QuasarMC");
     private static final Set<String> LIMBO_SOFTWARE = Set.of("PicoLimbo", "NanoLimbo", "LOOHP Limbo", "LimboAPI");
     private static final Set<String> PUMPKIN_TAB = Set.of("ADD_PLAYER", "UPDATE_GAME_MODE", "UPDATE_LISTED", "UPDATE_LATENCY", "UPDATE_HAT", "UPDATE_LIST_ORDER");
+    private static final Set<String> PUMPKIN_NEW_TAB = Set.of("ADD_PLAYER", "UPDATE_GAME_MODE", "UPDATE_LISTED", "UPDATE_LATENCY", "UPDATE_HAT", "UPDATE_LIST_ORDER", "UPDATE_DISPLAY_NAME");
     private static final Set<String> LIMBOAPI_TAB = Set.of("ADD_PLAYER", "UPDATE_GAME_MODE", "UPDATE_DISPLAY_NAME");
     private static final long DAY_MS = 86_400_000L;
-    private static final List<String> HYBRID_BRANDS = List.of("Youer", "Mohist", "Magma", "Ketting", "Banner");
+    private static final List<String> HYBRID_BRANDS = List.of("Youer", "Mohist", "Magma", "Ketting", "Banner", "Cardboard", "Crucible", "Thermos", "Uranium", "KCauldron", "Cauldron");
     private static final Set<String> FML_LEGACY = Set.of("fml:loginwrapper", "fml:handshake", "fml:play", "forge:split", "forge:tier_sorting");
     private static final long OXYGEN_WINDOW_MS = 3000;
     private static final int STATUS_FORGE_DATA = 1;
     private static final int STATUS_MODDED = 2;
+    private static final int STATUS_BUNGEE = 4;
+    private static final int STATUS_GLOWSTONE = 8;
+    private static final int STATUS_MOD_SHIFT = 8;
+    private static final int STATUS_MODS_LIMIT = 4096;
+    private static final List<String> HYBRID_MODS = List.of("Mohist", "Arclight", "Magma", "CatServer", "Ketting", "Crucible", "Thermos", "Youer", "NeoTenet", "Banner");
+    private static final long BAREIRON_SEED = 0x0123456789ABCDEFL;
+    private static final int BOTFILTER_ID = 9876;
     private static final Set<String> REMOVAL_SKIP = Set.of("player", "armor_stand", "item_display", "block_display", "text_display",
             "interaction", "marker", "mannequin", "area_effect_cloud", "falling_block");
     private static final Set<String> PURPUR_COVERED = Set.of("cow", "pig", "sheep", "chicken", "zombie", "creeper", "spider");
@@ -395,6 +446,7 @@ public final class ServerSoftware {
     private static final List<Integer> configPings = new ArrayList<>();
     private static final Set<String> preLoginPayloads = new LinkedHashSet<>();
     private static final Set<String> registerChannels = new LinkedHashSet<>();
+    private static boolean bungeeRegister;
     private static final List<String> lateRegistries = new ArrayList<>();
     private static final Map<String, int[]> tagSummary = new LinkedHashMap<>();
     private static final Map<String, Integer> tagNamespaces = new HashMap<>();
@@ -480,6 +532,16 @@ public final class ServerSoftware {
     private static boolean appDetailsSeen;
     private static Component firstMotd;
     private static int ownEntityId = Integer.MIN_VALUE;
+    private static final String BEFORE_SWITCH = "seen before the server switch, ";
+    private static final int MAX_HELD = 12;
+    private static String heldProxy;
+    private static boolean heldAnyProxy;
+    private static List<Evidence> heldEvidence = List.of();
+    private static final Set<String> payloadChannels = new LinkedHashSet<>();
+    private static String carpetVersion;
+    private static final Map<Integer, int[]> primedTnt = new HashMap<>();
+    private static int fakeFuses;
+    private static int realFuses;
     private static long loginAt;
     private static int selfTabAdds;
     private static int firstTabAddEntries = -1;
@@ -491,6 +553,17 @@ public final class ServerSoftware {
     private static String joinWeather = "";
     private static boolean respawnPending;
     private static int respawnRadiusFirst;
+    private static int slotWait;
+    private static boolean inventorySeen;
+    private static boolean resultSlotSent;
+    private static boolean offhandSlotSent;
+    private static boolean plainInventory;
+    private static boolean debugInfoAtJoin;
+    private static int debugInfoAt = -1;
+    private static boolean debugAfterSlot;
+    private static long lastGameTime = Long.MIN_VALUE;
+    private static int clockSteps20, clockSteps100;
+    private static final Map<Integer, long[]> spawnHeads = new LinkedHashMap<>();
     private static int respawnPositionFirst;
     private static boolean ownDataBeforeBorder;
     private static double farthestTracked;
@@ -510,6 +583,7 @@ public final class ServerSoftware {
     private static int tickingStates;
     private static int tickingSteps;
     private static boolean viewDistanceSent;
+    private static boolean simulationSent;
     private static int commandsAt = -1;
     private static int recipeBookAt = -1;
     private static int joinSeq;
@@ -633,11 +707,57 @@ public final class ServerSoftware {
         }
         resetConfig();
         synchronized (JOIN) {
+            heldProxy = null;
+            heldAnyProxy = false;
+            heldEvidence = List.of();
             configRounds = 0;
+        }
+        Session.handshake();
+    }
+
+    private static void holdProxy() {
+        synchronized (JOIN) {
+            if (!loggedIn) return;
+        }
+        try {
+            Result r = detect();
+            String seen = r.proxy();
+            if (seen == null || !r.proxyInfo().sure()) return;
+            List<Evidence> why = proxyEvidence(r);
+            synchronized (JOIN) {
+                heldAnyProxy = true;
+                if (!why.isEmpty()) heldEvidence = why;
+            }
+            seen = seen.replace(" + LimboAPI", "").replace(" + Sonar (verification)", "");
+            if (seen.isBlank() || "a proxy".equals(seen)) return;
+            synchronized (JOIN) {
+                heldProxy = seen;
+            }
+        } catch (Throwable ignored) {
         }
     }
 
+    public static String signDetail(ProxySigns.Sign sign) {
+        return sign.shown() + " (" + sign.tag() + ")";
+    }
+
+    private static List<Evidence> proxyEvidence(Result r) {
+        List<Evidence> out = new ArrayList<>();
+        String[] names = r.proxy().split(" \\+ | or ");
+        List<String> signs = r.proxyInfo().signs().stream().map(ServerSoftware::signDetail).toList();
+        for (Evidence e : r.evidence()) {
+            if (signs.contains(e.detail())) continue;
+            if (e.detail() == null || "ping".equals(e.signal()) || "join".equals(e.signal()) || out.size() >= MAX_HELD) continue;
+            String detail = e.detail().startsWith(BEFORE_SWITCH) ? e.detail().substring(BEFORE_SWITCH.length()) : e.detail();
+            boolean hit = false;
+            for (String n : names) if (detail.contains(n)) hit = true;
+            if (hit) out.add(new Evidence(e.signal(), BEFORE_SWITCH + detail, Family.UNKNOWN, 0, false, e.config()));
+        }
+        return List.copyOf(out);
+    }
+
     public static void resetConfig() {
+        holdProxy();
         chatTypes.clear();
         registries.clear();
         registryNamespaces.clear();
@@ -662,6 +782,7 @@ public final class ServerSoftware {
             configPings.clear();
             preLoginPayloads.clear();
             registerChannels.clear();
+            bungeeRegister = false;
             lateRegistries.clear();
             tagSummary.clear();
             tagNamespaces.clear();
@@ -739,6 +860,18 @@ public final class ServerSoftware {
         joinWeather = "";
         respawnPending = false;
         respawnRadiusFirst = 0;
+        slotWait = 0;
+        inventorySeen = false;
+        resultSlotSent = false;
+        offhandSlotSent = false;
+        plainInventory = false;
+        debugInfoAtJoin = false;
+        debugInfoAt = -1;
+        debugAfterSlot = false;
+        lastGameTime = Long.MIN_VALUE;
+        clockSteps20 = 0;
+        clockSteps100 = 0;
+        spawnHeads.clear();
         respawnPositionFirst = 0;
         ownDataBeforeBorder = false;
         farthestTracked = 0;
@@ -803,6 +936,11 @@ public final class ServerSoftware {
         proxyVvName = null;
         appDetailsSeen = false;
         firstMotd = null;
+        carpetVersion = null;
+        payloadChannels.clear();
+        primedTnt.clear();
+        fakeFuses = 0;
+        realFuses = 0;
         ownEntityId = Integer.MIN_VALUE;
         emptyLevels = false;
         maxPlayers = -1;
@@ -814,6 +952,7 @@ public final class ServerSoftware {
         tickingStates = 0;
         tickingSteps = 0;
         viewDistanceSent = false;
+        simulationSent = false;
         commandsAt = -1;
         recipeBookAt = -1;
         joinSeq = 0;
@@ -972,6 +1111,7 @@ public final class ServerSoftware {
         pluginsArguments = plugins;
         syntheticCommands = placeholder;
         commandsSeen = true;
+        ClueCollector.onCommands(rootCommands);
     }
 
     public static void onRawPayload(Identifier id, byte[] data) {
@@ -983,12 +1123,17 @@ public final class ServerSoftware {
 
     private static void handleRawPayload(Identifier id, byte[] data) {
         String channel = id.toString();
+        synchronized (JOIN) {
+            if (payloadChannels.size() < CHANNEL_CAP) payloadChannels.add(channel);
+        }
         switch (channel) {
             case "minecraft:register" -> {
                 synchronized (JOIN) {
                     if (data.length == 0 && loggedIn) emptyRegisterInPlay = true;
+                    boolean joined = data.length > 0 && data[data.length - 1] != 0;
                     for (String c : new String(data, StandardCharsets.UTF_8).split("\0")) {
                         if (c.isEmpty()) continue;
+                        if (joined && c.equals("bungeecord:main")) bungeeRegister = true;
                         if (registerChannels.size() < CHANNEL_CAP) registerChannels.add(c);
                         if (c.startsWith("bladeren:")) leavesChannels = true;
                     }
@@ -1002,8 +1147,24 @@ public final class ServerSoftware {
                 }
             }
             case "vv:server_details", "vv:proxy_details", "vv:app_details" -> onViaDetails(channel, data);
+            case "carpet:hello" -> {
+                String hello = carpetHello(data);
+                synchronized (JOIN) {
+                    if (hello != null && carpetVersion == null) carpetVersion = hello;
+                }
+            }
             default -> {}
         }
+    }
+
+    private static String carpetHello(byte[] data) {
+        for (int i = 0; i + 7 <= data.length && i < 256; i++) {
+            if (data[i] != 8 || data[i + 1] != 0 || data[i + 2] != 2 || data[i + 3] != '6' || data[i + 4] != '9') continue;
+            int length = (data[i + 5] & 0xFF) << 8 | (data[i + 6] & 0xFF);
+            if (length == 0 || length > 96 || i + 7 + length > data.length) return null;
+            return strip(new String(data, i + 7, length, StandardCharsets.UTF_8), "Carpet version");
+        }
+        return null;
     }
 
     private static void onViaDetails(String channel, byte[] data) {
@@ -1022,21 +1183,92 @@ public final class ServerSoftware {
             JsonObject json = parsed.getAsJsonObject();
             int version = json.has("version") ? json.get("version").getAsInt() : 0;
             String name = json.has("versionName") ? json.get("versionName").getAsString() : null;
+            boolean proxy = "vv:proxy_details".equals(channel);
             synchronized (JOIN) {
                 vvChannel = channel;
-                vvVersion = version;
-                vvName = name;
-                if (!"vv:proxy_details".equals(channel)) {
+                if (!proxy || backendVvVersion <= 0) {
+                    vvVersion = version;
+                    vvName = name;
+                }
+                if (proxy) {
+                    proxyVvVersion = version;
+                    proxyVvName = name;
+                } else {
                     backendVvChannel = channel;
                     backendVvVersion = version;
                     backendVvName = name;
-                } else {
-                    proxyVvVersion = version;
-                    proxyVvName = name;
                 }
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    private static boolean offlinePing(JsonObject status) {
+        JsonElement version = status.get("version");
+        if (version == null || !version.isJsonObject()) return true;
+        JsonElement protocol = version.getAsJsonObject().get("protocol");
+        return protocol == null || !protocol.isJsonPrimitive() || protocol.getAsInt() < 0;
+    }
+
+    private static int hybridBits(String modId) {
+        for (int i = 0; i < HYBRID_MODS.size(); i++) if (HYBRID_MODS.get(i).equalsIgnoreCase(modId)) return i + 1 << STATUS_MOD_SHIFT;
+        return 0;
+    }
+
+    private static int listedMods(JsonElement mods, String key) {
+        if (mods == null || !mods.isJsonArray()) return 0;
+        for (JsonElement mod : mods.getAsJsonArray()) {
+            if (!mod.isJsonObject()) continue;
+            JsonElement id = mod.getAsJsonObject().get(key);
+            int bits = id != null && id.isJsonPrimitive() ? hybridBits(id.getAsString()) : 0;
+            if (bits != 0) return bits;
+        }
+        return 0;
+    }
+
+    private static int hybridMod(JsonObject forgeData) {
+        int listed = listedMods(forgeData.get("mods"), "modId");
+        JsonElement packed = forgeData.get("d");
+        if (listed != 0 || packed == null || !packed.isJsonPrimitive()) return listed;
+        try {
+            byte[] data = unpackForge(packed.getAsString());
+            if (data == null) return 0;
+            FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
+            buf.readBoolean();
+            int mods = Math.min(buf.readUnsignedShort(), STATUS_MODS_LIMIT);
+            for (int i = 0; i < mods; i++) {
+                int head = buf.readVarInt();
+                int bits = hybridBits(buf.readUtf(256));
+                if (bits != 0) return bits;
+                if ((head & 1) == 0) buf.readUtf(256);
+                for (int c = head >>> 1; c > 0; c--) {
+                    buf.readUtf(512);
+                    buf.readUtf(256);
+                    buf.readBoolean();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private static byte[] unpackForge(String packed) {
+        if (packed.length() < 3) return null;
+        int size = packed.charAt(0) | packed.charAt(1) << 15;
+        if (size <= 0 || size > packed.length() * 2) return null;
+        byte[] out = new byte[size];
+        int held = 0, bits = 0, at = 0;
+        for (int i = 2; i < packed.length() && at < size; i++) {
+            held |= (packed.charAt(i) & 0x7FFF) << bits;
+            bits += 15;
+            while (bits >= 8 && at < size) {
+                out[at++] = (byte) held;
+                held >>>= 8;
+                bits -= 8;
+            }
+        }
+        if (at < size) out[at] = (byte) held;
+        return out;
     }
 
     public static void onStatusJson(JsonElement json) {
@@ -1045,11 +1277,16 @@ public final class ServerSoftware {
             if (json != null && json.isJsonObject()) {
                 JsonObject object = json.getAsJsonObject();
                 JsonElement forgeData = object.get("forgeData");
-                if (forgeData != null && forgeData.isJsonObject()) flags |= STATUS_FORGE_DATA;
+                if (forgeData != null && forgeData.isJsonObject()) flags |= STATUS_FORGE_DATA | hybridMod(forgeData.getAsJsonObject());
                 JsonElement modinfo = object.get("modinfo");
                 if (modinfo != null && modinfo.isJsonObject()) {
                     JsonElement type = modinfo.getAsJsonObject().get("type");
-                    if (type != null && type.isJsonPrimitive() && "FML".equalsIgnoreCase(type.getAsString())) flags |= STATUS_FORGE_DATA;
+                    JsonElement mods = modinfo.getAsJsonObject().get("modList");
+                    boolean noMods = mods == null || (mods.isJsonArray() && mods.getAsJsonArray().isEmpty());
+                    String kind = type != null && type.isJsonPrimitive() ? type.getAsString() : "";
+                    if ("FML".equalsIgnoreCase(kind)) flags |= !noMods ? STATUS_FORGE_DATA : offlinePing(object) ? 0 : STATUS_BUNGEE;
+                    else if (noMods && ("VANILLA".equals(kind) || "BUKKIT".equals(kind))) flags |= STATUS_GLOWSTONE;
+                    if (!noMods) flags |= listedMods(mods, "modid");
                 }
                 JsonElement modded = object.get("isModded");
                 if (modded != null && modded.isJsonPrimitive() && modded.getAsJsonPrimitive().isBoolean() && modded.getAsBoolean()) flags |= STATUS_MODDED;
@@ -1098,7 +1335,24 @@ public final class ServerSoftware {
         return null;
     }
 
+    private static boolean switchedByBungee() {
+        synchronized (JOIN) {
+            return loggedIn && debugInfoAt >= 0 && playPackets - debugInfoAt <= 3 && serverProtocol() < PROTO_1_16;
+        }
+    }
+
+    private static void resetForSwitch() {
+        resetPlayLocked();
+        if (serverProtocol() >= PROTO_1_20_2) return;
+        firstBrand = null;
+        lastBrand = null;
+        brandFirstInPlay = false;
+        registerChannels.clear();
+        bungeeRegister = false;
+    }
+
     public static void observe(Packet<?> packet) {
+        if (packet instanceof ClientboundLoginPacket || (packet instanceof ClientboundRespawnPacket && switchedByBungee())) holdProxy();
         long now = System.currentTimeMillis();
         synchronized (JOIN) {
             if (packet instanceof ClientboundCustomQueryPacket query) {
@@ -1158,7 +1412,7 @@ public final class ServerSoftware {
                 return;
             }
             if (packet instanceof ClientboundLoginPacket login) {
-                if (loggedIn) resetPlayLocked();
+                if (loggedIn) resetForSwitch();
                 loggedIn = true;
                 configLogins++;
                 loginAt = now;
@@ -1281,6 +1535,7 @@ public final class ServerSoftware {
                 onRemovals(remove.getEntityIds(), now);
                 for (int gone : remove.getEntityIds()) {
                     liveEntities.remove(gone);
+                    pendingPlayers.remove(gone);
                     equipmentSpawns.remove(gone);
                     equipmentFirst.remove(gone);
                     FreshFreeze.onRemove(gone);
@@ -1288,6 +1543,16 @@ public final class ServerSoftware {
             } else if (packet instanceof ClientboundSetEquipmentPacket equipment) {
                 onEquipment(equipment, now);
             } else if (packet instanceof ClientboundRespawnPacket respawn) {
+                boolean checkWorld = firstTeleportId == BOTFILTER_ID && maxPlayers == 1;
+                if (checkWorld || switchedByBungee()) {
+                    int own = ownEntityId, shown = maxPlayers;
+                    resetForSwitch();
+                    loggedIn = true;
+                    loginAt = now;
+                    ownEntityId = own;
+                    maxPlayers = checkWorld ? -1 : shown;
+                    if (checkWorld) heldProxy = "BotFilter";
+                }
                 onGolemRespawn(now);
                 loadedChunks.clear();
                 liveEntities.clear();
@@ -1302,10 +1567,20 @@ public final class ServerSoftware {
                 placeholderEpoch = ++positionsSeen;
                 positionSeenAt = now;
             }
+            if (!inventorySeen && packet instanceof ClientboundContainerSetContentPacket content && content.containerId() == 0) {
+                inventorySeen = true;
+                slotWait = 3;
+            } else if (slotWait > 0 && packet instanceof ClientboundContainerSetSlotPacket slot) {
+                slotWait = 0;
+                if (slot.getContainerId() == 0 && slot.getSlot() == 0) resultSlotSent = true;
+                else if (slot.getContainerId() == 0 && slot.getSlot() == 45) offhandSlotSent = true;
+            } else if (slotWait > 0 && !(packet instanceof ClientboundSetCursorItemPacket) && --slotWait == 0) {
+                plainInventory = true;
+            }
             if (packet instanceof ClientboundRespawnPacket) {
                 respawnAt = now;
                 lastRainLevel = -1f;
-                respawnPending = true;
+                respawnPending = joinDone;
             } else if (respawnPending) {
                 respawnPending = false;
                 if (packet instanceof ClientboundSetChunkCacheRadiusPacket) respawnRadiusFirst++;
@@ -1315,6 +1590,14 @@ public final class ServerSoftware {
             if (packet instanceof ClientboundAwardStatsPacket award) onStats(award);
             if (packet instanceof ClientboundTickingStatePacket ticking) tickFrozen = ticking.isFrozen();
             if (packet instanceof ClientboundEntityEventPacket event && event.getEventId() == 46) onEnderTeleport(((EntityEventPacketAccessor) event).hontun$entityId(), now);
+            if (packet instanceof ClientboundEntityEventPacket event && (event.getEventId() == 22 || event.getEventId() == 23)
+                    && ((EntityEventPacketAccessor) event).hontun$entityId() == ownEntityId) {
+                debugInfoAt = playPackets;
+                if (!joinDone) {
+                    debugInfoAtJoin = true;
+                    if (ClientboundSetHeldSlotPacket.class.getSimpleName().equals(previousJoinPacket)) debugAfterSlot = true;
+                }
+            }
             if (packet instanceof ClientboundAddEntityPacket add) onAdd(add, now);
             else if (packet instanceof ClientboundEntityPositionSyncPacket sync) {
                 onPositionSync(sync.id(), now);
@@ -1336,6 +1619,8 @@ public final class ServerSoftware {
             } else if (packet instanceof ClientboundRotateHeadPacket head) {
                 int turned = ((RotateHeadPacketAccessor) head).hontun$entityId();
                 pendingSnapshot.remove(turned);
+                long[] spawned = spawnHeads.get(turned);
+                if (spawned != null && now - spawned[0] <= 100) spawned[2] = 1;
                 MobCadence.onHead(turned, ((RotateHeadPacketAccessor) head).hontun$yHeadRot(), now);
                 FreshFreeze.onHead(turned, ((RotateHeadPacketAccessor) head).hontun$yHeadRot(), now);
             } else if (packet instanceof ClientboundSetEntityMotionPacket motion) {
@@ -1355,6 +1640,8 @@ public final class ServerSoftware {
             } else if (packet instanceof ClientboundMoveMinecartPacket minecart) {
                 Collider c = colliders.get(minecart.entityId());
                 if (c != null) c.excluded = true;
+            } else if (packet instanceof ClientboundSetEntityDataPacket meta && !primedTnt.isEmpty()) {
+                onFuse(meta);
             }
             if (joinDone) return;
             previousJoinPacket = packet.getClass().getSimpleName();
@@ -1383,7 +1670,7 @@ public final class ServerSoftware {
                 else if (game.getEvent() == ClientboundGameEventPacket.STOP_RAINING) joinWeather += "-";
                 else if (game.getEvent() == ClientboundGameEventPacket.RAIN_LEVEL_CHANGE) joinWeather += game.getParam() > 0.2f ? "R" : "r";
                 else if (game.getEvent() == ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE) joinWeather += "T";
-            } else if (packet instanceof ClientboundSetEntityDataPacket data && data.id() == ownEntityId && borderCount == 0) {
+            } else if (packet instanceof ClientboundSetEntityDataPacket data && data.id() == ownEntityId && borderCount == 0 && selfTabAdds > 0) {
                 ownDataBeforeBorder = true;
             }
             if (packet instanceof ClientboundInitializeBorderPacket) {
@@ -1395,6 +1682,7 @@ public final class ServerSoftware {
                 tickingSteps++;
             } else if (packet instanceof ClientboundSetChunkCacheRadiusPacket || packet instanceof ClientboundSetSimulationDistancePacket) {
                 viewDistanceSent = true;
+                if (packet instanceof ClientboundSetSimulationDistancePacket) simulationSent = true;
                 joinIndex++;
             } else if (packet instanceof ClientboundCommandsPacket) {
                 if (commandsAt < 0) commandsAt = joinIndex;
@@ -1490,10 +1778,32 @@ public final class ServerSoftware {
         }
     }
 
+    private static void onFuse(ClientboundSetEntityDataPacket meta) {
+        int[] fuse = primedTnt.get(meta.id());
+        if (fuse == null) return;
+        for (var value : meta.packedItems()) {
+            if (value.id() != FUSE_DATA_ID || !(value.value() instanceof Integer ticks)) continue;
+            int before = fuse[0];
+            fuse[0] = ticks;
+            if (before == 0) continue;
+            if (before == 69 && ticks == 79) fuse[1]++;
+            else if (ticks < before && ticks != 69 && ticks != 79) fuse[2]++;
+            if (fuse[3] == 0 && fuse[1] >= 2 && fuse[2] == 0) {
+                fuse[3] = 1;
+                fakeFuses++;
+            } else if (fuse[3] == 0 && fuse[2] >= 2 && fuse[1] == 0) {
+                fuse[3] = 1;
+                realFuses++;
+            }
+        }
+    }
+
     private static void onAdd(ClientboundAddEntityPacket add, long now) {
         int id = add.getId();
         if (liveEntities.size() > 8192) liveEntities.clear();
         liveEntities.add(id);
+        int spawnKind = add.getType() == EntityTypes.ITEM || add.getType() == EntityTypes.FALLING_BLOCK ? 2 : livingType(add.getType()) ? 1 : 0;
+        if (spawnKind > 0 && spawnHeads.size() < TRACK_CAP) spawnHeads.put(id, new long[]{now, spawnKind, 0});
         FreshFreeze.onAdd(id, add.getType(), add.getX(), add.getZ(), add.getYHeadRot(), now);
         if (centerKnown && !loadedChunks.isEmpty()) {
             int cx = (int) Math.floor(add.getX()) >> 4, cz = (int) Math.floor(add.getZ()) >> 4;
@@ -1515,6 +1825,10 @@ public final class ServerSoftware {
         if (pendingTypes.size() > TRACK_CAP) pendingTypes.clear();
         pendingTypes.put(id, typeKey);
         onGolemAdd(id, typeKey, now);
+        if ("tnt".equals(typeKey)) {
+            if (primedTnt.size() >= 128) primedTnt.clear();
+            primedTnt.put(id, new int[4]);
+        }
         if ((TRACK_ANIMALS.contains(typeKey) || TRACK_MONSTERS.contains(typeKey)) && trackedSpawns.size() < 512) {
             trackedSpawns.add(new Object[]{typeKey, add.getX(), add.getZ(), positionsSeen});
         }
@@ -1832,6 +2146,7 @@ public final class ServerSoftware {
                     counts.merge(ns, 1, Integer::sum);
                 }
             }
+            ClueCollector.onTags(counts);
             for (Map.Entry<String, Integer> e : counts.entrySet()) {
                 if (into.size() >= 64 && !into.containsKey(e.getKey())) continue;
                 into.merge(e.getKey(), e.getValue(), Math::max);
@@ -1885,6 +2200,10 @@ public final class ServerSoftware {
         if (setTimePackets == 0) setTimeFirst = now;
         setTimeLast = now;
         setTimePackets++;
+        long step = time.gameTime() - lastGameTime;
+        if (step == 20) clockSteps20++;
+        else if (step == 100) clockSteps100++;
+        lastGameTime = time.gameTime();
         if (time.clockUpdates().size() == 1) setTimeSingleClock++;
         if (time.clockUpdates().isEmpty()) return;
         boolean paused = true;
@@ -2150,8 +2469,8 @@ public final class ServerSoftware {
                 Object[] spawn = trackedSpawns.poll();
                 if (epoch < positionsApplied || epoch == placeholderEpoch) continue;
                 double dx = (double) spawn[1] - px, dz = (double) spawn[2] - pz;
-                double distance = Math.sqrt(dx * dx + dz * dz);
-                if (distance > reach) continue;
+                if (Math.sqrt(dx * dx + dz * dz) > reach) continue;
+                double distance = Math.max(Math.abs(dx), Math.abs(dz));
                 trackedMobs++;
                 if (distance > farthestTracked) {
                     farthestTracked = distance;
@@ -2165,9 +2484,8 @@ public final class ServerSoftware {
                 int epoch = (int) spawn[7];
                 if (epoch > positionsApplied) continue;
                 double dx = (double) spawn[1] - px, dz = (double) spawn[2] - pz;
-                double distance = Math.sqrt(dx * dx + dz * dz);
-                boolean stale = epoch < positionsApplied || epoch == placeholderEpoch || distance > reach;
-                spawn[6] = stale || now - (long) spawn[4] > PASSENGER_WINDOW_MS ? -1.0 : distance;
+                boolean stale = epoch < positionsApplied || epoch == placeholderEpoch || Math.sqrt(dx * dx + dz * dz) > reach;
+                spawn[6] = stale || now - (long) spawn[4] > PASSENGER_WINDOW_MS ? -1.0 : Math.max(Math.abs(dx), Math.abs(dz));
             }
             while (!miscSpawns.isEmpty() && now - (long) miscSpawns.peek()[4] > PASSENGER_WINDOW_MS) {
                 Object[] spawn = miscSpawns.poll();
@@ -2201,6 +2519,18 @@ public final class ServerSoftware {
         return gaps.get(gaps.size() / 2);
     }
 
+    private static boolean bukkitRhythm() {
+        List<Long> t;
+        synchronized (keepAlives) { t = new ArrayList<>(keepAlives); }
+        int steady = 0;
+        for (int i = 1; i < t.size(); i++) {
+            long gap = t.get(i) - t.get(i - 1);
+            if (gap < 20000) return false;
+            if (gap <= 28000) steady++;
+        }
+        return steady >= 2;
+    }
+
     private static String keepAliveIdPattern() {
         List<long[]> t;
         synchronized (keepAlives) { t = new ArrayList<>(keepAliveIds); }
@@ -2222,6 +2552,13 @@ public final class ServerSoftware {
 
     private static long[] firstKeepAliveId() {
         synchronized (keepAlives) { return keepAliveIds.isEmpty() ? null : keepAliveIds.get(0).clone(); }
+    }
+
+    public static boolean beforeFlattening() {
+        if (syntheticCommands) return true;
+        synchronized (JOIN) {
+            return backendVvVersion > 0 && backendVvVersion < 393 || proxyVvVersion > 0 && proxyVvVersion < 393;
+        }
     }
 
     public static RealVersion.Snapshot realVersionSnapshot() {
@@ -2246,6 +2583,7 @@ public final class ServerSoftware {
             s.configFinished = configFinished;
             s.brandInConfig = brandInConfig;
             s.brandInPlay = brandFirstInPlay;
+            s.fromScratch = fromScratch(lastBrand);
             for (Map.Entry<String, List<Identifier>> e : realRegistries.entrySet()) {
                 List<String> ids = new ArrayList<>(e.getValue().size());
                 for (Identifier id : e.getValue()) ids.add(id.toString());
@@ -2289,11 +2627,12 @@ public final class ServerSoftware {
         } catch (Throwable ignored) {
         }
         ServerData data = ScanTarget.currentServer();
-        if (data != null && data.version != null && data.state() == ServerData.State.SUCCESSFUL) {
+        if (data != null && data.version != null && (data.state() == ServerData.State.SUCCESSFUL || data.state() == ServerData.State.INCOMPATIBLE)) {
             s.pingSeen = strip(data.version.getString(), "ping version name");
             s.pingProtocol = data.protocol;
             if (firstBackend) s.pingName = s.pingSeen;
         }
+        if (firstBackend) s.queryVersion = ServerQuery.version();
         return s;
     }
 
@@ -2324,11 +2663,11 @@ public final class ServerSoftware {
             brandConfigured = brandInConfig;
             firstLate = lateRegistries.isEmpty() ? null : lateRegistries.get(0);
         }
-        if (vv > 0) return vv;
         if (core != null) {
             int p = protocolOf(core);
             if (p > 0) return p;
         }
+        if (vv > 0) return vv;
         if (packsReceived && packsEmpty) {
             int client = serverProtocol();
             if (client <= PROTO_1_20_3) return client;
@@ -2417,6 +2756,8 @@ public final class ServerSoftware {
         String farthestType, farMiscType, farOtherType;
         int trackedCount;
         int advAt, metaAt, cmdBorders;
+        boolean debugInfo, resultSlot, offhandSlot, plainItems, proxyRegister, simDist, debugSlot, slowClock;
+        int headless = 0, headed = 0, mobHeads = 0;
         boolean advSeen;
         int statsNonZero;
         JoinMessage jm;
@@ -2436,7 +2777,15 @@ public final class ServerSoftware {
         int mhBare, enderFloat, enderFloatMobs, enderGround, chorusAll, chorusBranch, chorusBranchChunks;
         double enderFloatTop;
         boolean timeFrozen;
+        String held, carpet;
+        Set<String> payloads;
+        int fusesFake, fusesReal;
         synchronized (JOIN) {
+            held = heldProxy;
+            carpet = carpetVersion;
+            payloads = new LinkedHashSet<>(payloadChannels);
+            fusesFake = fakeFuses;
+            fusesReal = realFuses;
             mhBare = pairingBareNonPurpur;
             timeFrozen = clockPaused || tickFrozen;
             enderFloat = enderFloats;
@@ -2499,6 +2848,7 @@ public final class ServerSoftware {
             packs = new LinkedHashSet<>(knownPacks);
             preLogin = new LinkedHashSet<>(preLoginPayloads);
             channels = new LinkedHashSet<>(registerChannels);
+            proxyRegister = bungeeRegister;
             pings = new ArrayList<>(configPings);
             late = new ArrayList<>(lateRegistries);
             links = new ArrayList<>(earlyLinks);
@@ -2534,6 +2884,7 @@ public final class ServerSoftware {
             cmdAt = commandsAt;
             rbAt = recipeBookAt;
             viewDist = viewDistanceSent;
+            simDist = simulationSent;
             jm = joinMessage;
             timePackets = setTimePackets;
             timeSingle = setTimeSingleClock;
@@ -2565,6 +2916,20 @@ public final class ServerSoftware {
             mhTypes = pairingTypes.size();
             weatherAtJoin = joinWeather;
             respawnRadius = respawnRadiusFirst;
+            debugInfo = debugInfoAtJoin;
+            debugSlot = debugAfterSlot;
+            slowClock = clockSteps100 >= 2 && clockSteps20 * 2 < clockSteps100;
+            long settled = System.currentTimeMillis() - 500;
+            for (long[] spawned : spawnHeads.values()) {
+                if (spawned[0] > settled) continue;
+                if (spawned[1] == 2) {
+                    if (spawned[2] == 1) headed++;
+                    else headless++;
+                } else if (spawned[2] == 1) mobHeads++;
+            }
+            resultSlot = resultSlotSent;
+            offhandSlot = offhandSlotSent;
+            plainItems = plainInventory && !resultSlotSent && !offhandSlotSent;
             respawnPosition = respawnPositionFirst;
             tagInfo = new LinkedHashMap<>(tagSummary);
             levels = new ArrayList<>(levelNames);
@@ -2599,10 +2964,14 @@ public final class ServerSoftware {
             floatSpeed = speedFloat;
         }
 
-        String rawBrand = brandFirst == null ? (conn == null ? ScanTarget.detachedBrand() : conn.serverBrand()) : brandFirst;
+        ServerData data = ScanTarget.currentServer();
+        String pingName = data != null && data.state() == ServerData.State.SUCCESSFUL && data.version != null ? data.version.getString() : null;
+        boolean chainAfter = brandFirst != null && brandLast != null && !brandLast.equals(brandFirst) && brandLast.contains(" <- ") && sameFront(brandFirst, brandLast);
+        String rawBrand = chainAfter ? brandLast : brandFirst == null ? (conn == null ? ScanTarget.detachedBrand() : conn.serverBrand()) : brandFirst;
         String brand = strip(rawBrand, "server brand");
         String backendBrand = brand;
         String proxy = null;
+        boolean renamedProxy = false;
         String arclightLoader = null;
         if (brand != null) {
             for (int pass = 0; pass < 6; pass++) {
@@ -2628,15 +2997,31 @@ public final class ServerSoftware {
                     proxy = appendProxy(proxy, "Velocity");
                     backendBrand = backendBrand.substring(0, backendBrand.length() - " (Velocity)".length()).trim();
                     ev.add(new Evidence("brand", "\"" + brand + "\" is Velocity's rewrite of the backend brand", Family.UNKNOWN, 0));
+                } else if (suffixProxy(backendBrand, tabEarly || linksEarly || titlesEarly ? pingName : null) != null
+                        || (proxy == null && (tabEarly || linksEarly || titlesEarly) && softwareSuffix(backendBrand) != null)) {
+                    String fork = suffixProxy(backendBrand, pingName);
+                    String text = fork == null ? softwareSuffix(backendBrand) : fork;
+                    if (fork == null && PROXY_WORD.matcher(text).find()) fork = text;
+                    backendBrand = backendBrand.substring(0, backendBrand.length() - text.length() - 3).trim();
+                    if (fork == null) {
+                        ev.add(new Evidence("brand", "\"" + brand + "\" is the backend brand with the proxy owner's own text behind it", Family.UNKNOWN, 0).cfg(CFG_VELOCITY_BRAND));
+                    } else {
+                        proxy = appendProxy(proxy, fork);
+                        ev.add(new Evidence("brand", "\"" + brand + "\" is " + fork + "'s rewrite of the backend brand"
+                                + ("ZenithProxy".equals(fork) ? "" : " (Velocity's pattern, so a Velocity fork)"), Family.UNKNOWN, 0));
+                    }
                 } else if (backendBrand.contains(" <- ") && backendBrand.substring(0, backendBrand.indexOf(" <- ")).trim().equalsIgnoreCase("NullCordX")) {
                     proxy = appendProxy(proxy, "NullCordX");
                     backendBrand = backendBrand.substring(backendBrand.indexOf(" <- ") + 4).trim();
                     ev.add(new Evidence("brand", "\"" + brand + "\" is NullCordX's rewrite of the backend brand", Family.UNKNOWN, 0).cfg(CFG_NCX_BRAND));
                 } else if (backendBrand.contains(" <- ")) {
                     String front = backendBrand.substring(0, backendBrand.indexOf(" <- ")).trim();
-                    proxy = appendProxy(proxy, front.split("\\s+")[0]);
+                    String fork = chainProxy(front, pingName);
+                    renamedProxy = fork == null;
+                    proxy = appendProxy(proxy, fork == null ? "BungeeCord" : fork);
                     backendBrand = backendBrand.substring(backendBrand.indexOf(" <- ") + 4).trim();
-                    ev.add(new Evidence("brand", "\"" + brand + "\" is a BungeeCord-style proxy chain", Family.UNKNOWN, 0));
+                    ev.add(new Evidence("brand", "\"" + brand + "\" is a BungeeCord-style proxy chain"
+                            + (fork == null ? " (the proxy is renamed to \"" + front + "\")" : ""), Family.UNKNOWN, 0));
                 } else {
                     break;
                 }
@@ -2645,21 +3030,18 @@ public final class ServerSoftware {
             if (arclight >= 0) arclightLoader = backendBrand.substring(0, arclight).trim();
         }
         boolean arclightBrand = arclightLoader != null;
+        if (knownName(backendBrand) != null || unknownFork(backendBrand, proxy == null ? pingName : null)) plainItems = false;
+        boolean boundOnly = vvVer <= 0 && core == null && packsReceived && packsEmpty && clientSide > PROTO_1_20_3 && !brandConfig;
         String brandLower = backendBrand == null ? "" : backendBrand.toLowerCase(Locale.ROOT);
         boolean sectionSuffix = rawBrand != null && rawBrand.endsWith("§r")
                 && rawBrand.indexOf('§') == rawBrand.length() - 2;
 
-        ServerData data = ScanTarget.currentServer();
-        String pingName = data != null && data.state() == ServerData.State.SUCCESSFUL && data.version != null ? data.version.getString() : null;
         if (pingName != null) {
             String lower = pingName.replaceAll("§.", "").toLowerCase(Locale.ROOT).trim();
-            if (lower.startsWith("veloflame")) proxy = proxy == null ? "VeloFlame" : proxy;
-            else if (lower.startsWith("velocity-ctd")) proxy = proxy == null ? "Velocity-CTD" : proxy;
-            else if (lower.startsWith("velocity")) proxy = proxy == null ? "Velocity" : proxy;
-            else if (lower.startsWith("nullcordx")) proxy = proxy == null ? "NullCordX" : proxy;
-            else if (lower.startsWith("bungeecord")) proxy = proxy == null ? "BungeeCord" : proxy;
-            else if (lower.startsWith("waterfall")) proxy = proxy == null ? "Waterfall" : proxy;
-            else if (lower.startsWith("gate ")) proxy = proxy == null ? "Gate" : proxy;
+            for (String named : PING_PROXIES) {
+                if ((proxy == null || (renamedProxy && proxy.equals("BungeeCord") && BUNGEE_FAMILY.contains(named))) && lower.startsWith(named.toLowerCase(Locale.ROOT))) proxy = named;
+            }
+            if (proxy == null && lower.startsWith("gate ")) proxy = "Gate";
         }
 
         List<String> roots = rootCommands;
@@ -2697,7 +3079,17 @@ public final class ServerSoftware {
                     .cfg("the proxy's builtin server-switch command; announce-proxy-commands / builtinCommands defaults show it"));
         }
 
-        boolean purpurTime = false, canvas = false, divine = false, leaves = false;
+        Integer pingFlags = data != null && data.state() == ServerData.State.SUCCESSFUL ? statusFlags.get(data) : null;
+        if (pingFlags != null && (pingFlags & STATUS_BUNGEE) != 0) {
+            if (vague(proxy)) proxy = velocityMarkers ? "Velocity" : "BungeeCord";
+            ev.add(new Evidence("ping", "the server list answer carries an empty FML mod list (BungeeCord and its forks always add it, Velocity only with announce-forge)", Family.UNKNOWN, 0));
+        }
+        if (held != null && moreExact(held, proxy)) {
+            proxy = held;
+            ev.add(new Evidence("join", held + " was recognised before this server switch, and a switch never changes the proxy in front of you", Family.UNKNOWN, 0));
+        }
+
+        boolean purpurTime = false, canvas = false, divine = false, leaves = false, horizon = false;
         Reasons divineWhy = new Reasons();
         String leavesCfg = null;
         boolean universeSpeed = false;
@@ -2705,6 +3097,15 @@ public final class ServerSoftware {
         boolean arrayMap = unsorted == 0 && ascAttrs >= 5 && ascSets >= 2;
         boolean ownListArray = unsorted == 0 && ownListAscending && ownListLength >= 4;
 
+        if (channels.contains("paperproxy:bridge")) {
+            if (proxy == null || proxy.equals("a proxy") || proxy.equals("Velocity")) proxy = "PaperProxy";
+            else if (!proxy.contains("PaperProxy")) proxy = appendProxy(proxy, "PaperProxy");
+            ev.add(new Evidence("channels", "paperproxy:bridge channel registered (PaperProxy, brand not needed)", Family.UNKNOWN, 0));
+        }
+        if (queries.contains("mc-router:wait")) {
+            proxy = proxy == null || proxy.equals("a proxy") ? "mc-router" : appendProxy(proxy, "mc-router");
+            ev.add(new Evidence("login", "login query mc-router:wait (mc-router held you while it woke the server up)", Family.UNKNOWN, 0));
+        }
         if (!queries.isEmpty()) {
             boolean sponge = queries.stream().anyMatch(q -> q.startsWith("sponge:"));
             ev.add(new Evidence("login", "login plugin requests " + queries + (sponge ? " (Sponge)" : ""),
@@ -2765,6 +3166,9 @@ public final class ServerSoftware {
         if (fabricPing) {
             ev.add(new Evidence("config", "Fabric API configuration ping", Family.FABRIC, 3));
         }
+        if (payloads.contains("polymer:hello")) {
+            ev.add(new Evidence("config", "polymer:hello payload (the Polymer mod, Fabric's server-side content library)", Family.FABRIC, chatTypes.contains("paper:raw") ? 0 : 2));
+        }
         long fabricMods = packs.stream().filter(p -> p.startsWith("vanilla:") || p.startsWith("fabric:")).count();
         if (fabricMods > 0) {
             notes.add("Server data packs from " + fabricMods + " Fabric mod(s): " + packs.stream().filter(p -> p.startsWith("vanilla:") || p.startsWith("fabric:")).limit(8).toList());
@@ -2777,11 +3181,11 @@ public final class ServerSoftware {
         if (channels.stream().anyMatch(c -> c.startsWith("sponge:"))) {
             ev.add(new Evidence("channels", "sponge channels registered", Family.SPONGE, 2));
         }
-        String arclightPackId = packs.stream().filter(p -> p.contains(":mod/arclight")).findFirst().orElse(null);
+        String arclightPackId = packs.stream().filter(p -> p.contains(":mod/arclight") || p.equals("vanilla:arclight")).findFirst().orElse(null);
         boolean arclightPack = arclightPackId != null;
         if (arclightPack) {
             int colon = arclightPackId.indexOf(':');
-            if (arclightLoader == null) arclightLoader = colon > 0 ? arclightPackId.substring(0, Math.min(colon, 32)) : "neoforge";
+            if (arclightLoader == null) arclightLoader = arclightPackId.startsWith("vanilla:") ? "fabric" : colon > 0 ? arclightPackId.substring(0, Math.min(colon, 32)) : "neoforge";
             ev.add(new Evidence("config", "known pack " + arclightPackId + " (Arclight data pack, brand not needed)", Family.MODDED_BUKKIT, 4));
         }
         int fmlChannels = 0;
@@ -2827,17 +3231,17 @@ public final class ServerSoftware {
         }
 
         if (tabEarly) {
-            proxy = proxy == null ? "Velocity" : proxy;
+            proxy = vague(proxy) || proxy.equals("Velocity or Gate") ? "Velocity" : proxy;
             ev.add(new Evidence("join", "tab list reset before the login packet (Velocity family)", Family.UNKNOWN, 0));
         } else if (titlesEarly && clientSide >= PROTO_1_20_2 && !linksEarly && !vfRoots) {
-            proxy = proxy == null ? "Gate" : proxy;
+            proxy = vague(proxy) ? "Gate" : proxy;
             ev.add(new Evidence("join", "titles cleared right after login without a tab-list reset (Gate)", Family.UNKNOWN, 0));
         } else if (titlesEarly) {
-            proxy = proxy == null ? "Velocity or Gate" : proxy;
+            proxy = vague(proxy) ? "Velocity or Gate" : proxy;
             ev.add(new Evidence("join", "titles cleared right after login (Velocity family or Gate; this client version cannot tell them apart)", Family.UNKNOWN, 0));
         }
         if (linksEarly) {
-            if (proxy == null || "Velocity".equals(proxy) || "Velocity or Gate".equals(proxy)) proxy = "Velocity-CTD";
+            if (vague(proxy) || "Velocity".equals(proxy) || "Velocity or Gate".equals(proxy)) proxy = "Velocity-CTD";
             ev.add(new Evidence("join", "server links sent before the login packet (Velocity-CTD or a CTD fork such as VeloFlame)", Family.UNKNOWN, 0));
         }
         if (sectionSuffix && tabEarly && !linksEarly && clientSide >= PROTO_1_20_2 && clientSide < PROTO_1_21 && "Velocity".equals(proxy)) {
@@ -2847,6 +3251,10 @@ public final class ServerSoftware {
         }
         boolean vfLinks = links.stream().anyMatch(l -> l.toLowerCase(Locale.ROOT).contains("veloflame.com"));
         boolean ctdLinks = links.stream().anyMatch(l -> l.toLowerCase(Locale.ROOT).contains("github.com/gemstonegg/velocity-ctd"));
+        if (links.stream().anyMatch(l -> l.toLowerCase(Locale.ROOT).contains("github.com/rfresh2/zenithproxy"))) {
+            if (proxy == null || !proxy.contains("ZenithProxy")) proxy = proxy == null || proxy.equals("a proxy") ? "ZenithProxy" : appendProxy(proxy, "ZenithProxy");
+            ev.add(new Evidence("join", "ZenithProxy's own server links (github.com/rfresh2/ZenithProxy, brand not needed)", Family.UNKNOWN, 0));
+        }
         if (vfLinks) {
             if ("Velocity-CTD".equals(proxy)) proxy = "VeloFlame";
             ev.add(new Evidence("join", "default VeloFlame server links (veloflame.com)", Family.UNKNOWN, 0)
@@ -2868,10 +3276,11 @@ public final class ServerSoftware {
             ev.add(new Evidence("join", "default Velocity MOTD in the server-data packet", Family.UNKNOWN, 0)
                     .cfg("velocity.toml motd (default \"A Velocity Server\", shows it) and [ping-passthrough] description (default false)"));
         }
-        boolean ncxWorld = maxP == 1 && seed == 1L;
+        boolean botFilterWorld = (teleportId == BOTFILTER_ID && maxP == 1) || brandLower.startsWith("botfilter (http");
+        boolean ncxWorld = maxP == 1 && seed == 1L && !botFilterWorld;
         String pingMotd = data != null && data.state() == ServerData.State.SUCCESSFUL && data.motd != null ? strip(data.motd.getString(), "server list MOTD") : null;
         if (pingMotd != null && pingMotd.contains("YourNetwork motd.") && pingMotd.toLowerCase(Locale.ROOT).contains("nullcordx")) {
-            proxy = proxy == null ? "NullCordX" : proxy;
+            proxy = vague(proxy) ? "NullCordX" : proxy;
             ev.add(new Evidence("ping", "default NullCordX MOTD in the server list (\"YourNetwork motd.\")", Family.UNKNOWN, 0).cfg(CFG_NCX_MOTD));
         }
         boolean v7Sample = data != null && Boolean.TRUE.equals(sampleV7.get(data));
@@ -2881,12 +3290,12 @@ public final class ServerSoftware {
                     .cfg("velocity.toml motd-hover (two default lines, shows it; empty means no sample) and [ping-passthrough] players (default false)"));
         }
         boolean limbo = configDone && !features && !(packsReceived && packsEmpty);
-        if ("minecraft:register".equals(firstPlay) && channels.contains("bungeecord:main")) {
-            proxy = proxy == null ? "BungeeCord" : proxy;
-            ev.add(new Evidence("join", "bungeecord:main registered right after login (BungeeCord)", Family.UNKNOWN, 0));
+        if ("minecraft:register".equals(firstPlay) && proxyRegister) {
+            proxy = vague(proxy) ? "BungeeCord" : proxy;
+            ev.add(new Evidence("join", "bungeecord:main registered right after login the way BungeeCord does it (a plugin on the server registers it differently)", Family.UNKNOWN, 0));
         }
         boolean arclightPing = false;
-        String pingHybrid = null;
+        String pingHybrid = null, loaderPing = null;
         if (pingName != null && proxy == null) {
             int arclight = pingName.indexOf(" arclight/");
             String loader = arclight > 0 ? pingName.substring(0, arclight).trim() : "";
@@ -2896,22 +3305,63 @@ public final class ServerSoftware {
             }
             String lower = pingName.toLowerCase(Locale.ROOT);
             pingHybrid = lower.startsWith("youer ") ? "Youer" : lower.startsWith("magma ") ? "Magma" : lower.startsWith("mohist ") ? "Mohist" : null;
+            Matcher worded = LOADER_PING.matcher(pingName.trim());
+            if (worded.matches()) {
+                loaderPing = worded.group(1);
+                ev.add(new Evidence("ping", "the server list version starts with \"" + loaderPing + "\", the way CraftBukkit puts its brand there (a plain mod loader only sends the version)", Family.MODDED_BUKKIT, 2));
+            }
         }
-        Integer pingFlags = data != null && data.state() == ServerData.State.SUCCESSFUL ? statusFlags.get(data) : null;
+        int modIndex = pingFlags == null || proxy != null ? 0 : pingFlags >>> STATUS_MOD_SHIFT;
+        String listedHybrid = modIndex > 0 && modIndex <= HYBRID_MODS.size() ? HYBRID_MODS.get(modIndex - 1) : null;
+        if (listedHybrid != null) {
+            Evidence listed = new Evidence("ping", "the server list answer lists the mod \"" + listedHybrid.toLowerCase(Locale.ROOT) + "\" (" + listedHybrid + ", brand not needed)", Family.MODDED_BUKKIT, 4);
+            ev.add("Mohist".equals(listedHybrid) ? listed.cfg("mohist-config/mohist.yml server_modlist_whitelist (off by default, shows it)") : listed);
+            if (pingHybrid == null && !"Arclight".equals(listedHybrid)) pingHybrid = listedHybrid;
+            if (arclightLoader == null && "Arclight".equals(listedHybrid)) {
+                arclightLoader = "forge";
+                arclightPing = true;
+            }
+        }
         if (pingFlags != null && proxy == null) {
             if ((pingFlags & STATUS_FORGE_DATA) != 0) ev.add(new Evidence("ping", "server list advertises forgeData (Forge)", Family.FORGE, 2));
             if ((pingFlags & STATUS_MODDED) != 0) ev.add(new Evidence("ping", "server list says isModded (NeoForge)", Family.NEOFORGE, 2));
         }
-        boolean bungeeHint = proxy != null && !ncxWorld && (proxy.contains("BungeeCord") || proxy.contains("Waterfall") || proxy.contains("NullCordX"));
+        boolean bungeeHint = !ncxWorld && bungeeFork(proxy) != null;
         if (bungeeHint && configPhase && done && !limbo && !ConnectTracker.transfer() && serverData == 0 && System.currentTimeMillis() - doneAt > 2000) {
             ev.add(new Evidence("join", "no server data packet at all (BungeeCord swallows it)", Family.UNKNOWN, 0));
         }
-        if (brandFirst != null && brandLast != null && !brandFirst.equals(brandLast)) {
+        if (chainAfter) {
+            ev.add(new Evidence("brand", "the proxy sent its own brand \"" + strip(brandFirst, "proxy brand") + "\" first, then the backend's", Family.UNKNOWN, 0));
+        } else if (brandFirst != null && brandLast != null && !brandFirst.equals(brandLast)) {
             ev.add(new Evidence("brand", "brand changed after login to \"" + strip(brandLast, "server brand after login") + "\" (proxy)", Family.UNKNOWN, 0));
         }
 
+        if (resultSlot) {
+            ev.add(new Evidence("join", "the crafting result slot was sent again right after your inventory (CraftBukkit and everything built on it up to 1.16.5; vanilla and mod loaders do not)", Family.BUKKIT, 3));
+        } else if (plainItems && proto < PROTO_1_17) {
+            boolean mojang = tabPattern.replace("o", "").length() >= 2;
+            ev.add(new Evidence("join", "your inventory came without the extra crafting slot CraftBukkit adds up to 1.16.5 "
+                    + (mojang ? "and you were added to the tab list twice (Mojang's own join code, vanilla or modded)" : "(vanilla, modded or a custom server)"),
+                    mojang ? Family.VANILLA : Family.UNKNOWN, mojang ? 2 : 0, true));
+        }
+        if (offhandSlot) {
+            ev.add(new Evidence("join", "the off-hand slot was sent right after your inventory (Paper since 1.19; vanilla, Spigot and mod loaders do not)", Family.PAPER, 3));
+        }
+        boolean paperEvent = debugInfo && proto >= PROTO_1_12_2 && proto <= PROTO_1_20_1;
+        if (paperEvent) {
+            ev.add(new Evidence("join", "the reduced-debug-info state was sent at join (Paper 1.12.2 to 1.17.1 does that; vanilla, Forge, CraftBukkit and Spigot do not)", Family.PAPER, 4));
+        }
+        boolean paperTree = done && proto >= PROTO_1_13 && proto <= PROTO_1_20_1 && rbAt >= 0 && (cmdAt > rbAt || (cmdAt < 0 && !rootCommands.isEmpty()))
+                && (proxy == null || bungeeFork(proxy) != null);
+        boolean paperView = done && viewDist && proto >= PROTO_1_17 && proto <= PROTO_1_20_1 && (simDist || proto <= PROTO_1_17_1);
+        if (paperView) {
+            ev.add(new Evidence("join", "the view distance was sent again before the first chunk (Paper since 1.17.1; vanilla, Forge and Spigot do not)", Family.PAPER, 4));
+        }
+        if (paperTree) {
+            ev.add(new Evidence("join", "the command list came after the recipe book (Paper builds it in the background; vanilla, Forge and Spigot send it first)", Family.PAPER, 3));
+        }
         if (!configPhase) {
-            notes.add("Join order is not compared, the server is older than 1.20.2.");
+            if (!paperEvent && !paperTree && !paperView) notes.add("Only parts of the join order are compared, the server is older than 1.20.2.");
         } else if (border >= 2 && viewDist) {
             ev.add(new Evidence("join", "world info sent twice with view distance packets before the first chunk (Paper join order)", Family.PAPER, 4));
         } else if (done && border == 1 && !viewDist && cmdAt >= 0 && rbAt >= 0 && cmdAt < rbAt) {
@@ -2936,11 +3386,21 @@ public final class ServerSoftware {
         if (done && !tabPattern.isEmpty()) {
             if (selfIn >= 2) {
                 boolean paperBackend = chatTypes.contains("paper:raw");
-                boolean bungeeFamily = channels.contains("bungeecord:main")
-                        || (proxy != null && (proxy.contains("BungeeCord") || proxy.contains("Waterfall") || proxy.contains("NullCordX")));
-                if (paperBackend && bungeeFamily && !ownDataEarly) {
-                    if (proxy == null || !proxy.contains("NullCordX")) proxy = "NullCordX";
+                String bungee = bungeeFork(proxy);
+                if (proto < PROTO_1_19_3 || boundOnly) {
+                    boolean pluginBrand = !resultSlot && !plainItems && !brandLower.isEmpty() && !brandLower.equals("vanilla") && !limbo
+                            && MODDED_WORDS.stream().noneMatch(brandLower::contains)
+                            && SCRATCH_SOFTWARE.stream().noneMatch(s -> brandLower.startsWith(s.toLowerCase(Locale.ROOT)));
+                    ev.add(pluginBrand
+                            ? new Evidence("join", "you were added to the tab list twice at join (normal up to 1.19.2) and the brand is neither Mojang's nor a mod loader's (Bukkit-type server)", Family.BUKKIT, 2)
+                            : new Evidence("join", "you were added to the tab list twice at join (every server up to 1.19.2 does that)", Family.UNKNOWN, 0));
+                } else if (paperBackend && ("BungeeCord".equals(bungee) || "NullCordX".equals(bungee)) && !velocityMarkers && !vfRoots && !ownDataEarly) {
+                    proxy = proxy.replace("BungeeCord", "NullCordX");
                     ev.add(new Evidence("join", "you were added to the tab list twice although a Paper backend adds you once, so the proxy re-sent your tab entry (NullCordX does this; stock BungeeCord and FlameCord do not)", Family.UNKNOWN, 0));
+                } else if (paperBackend && !ownDataEarly) {
+                    ev.add(new Evidence("join", "you were added to the tab list twice although a Paper backend adds you once (a plugin re-sent your entry)", Family.UNKNOWN, 0));
+                } else if (bungee != null && !ownDataEarly) {
+                    ev.add(new Evidence("join", "you were added to the tab list twice at join (a Spigot backend or a NullCordX proxy does that)", Family.UNKNOWN, 0));
                 } else {
                     ev.add(new Evidence("join", "you were added to the tab list twice at join (CraftBukkit/Spigot)", Family.BUKKIT, ownDataEarly ? 0 : 2, true));
                 }
@@ -2953,7 +3413,7 @@ public final class ServerSoftware {
         if (mhWithout >= 2) {
             ev.add(new Evidence("entities", mhWithout + " mobs arrived without a max_health attribute (not CraftBukkit/Spigot"
                     + (mhBare >= 2 ? ", not Purpur)" : "; Purpur leaves it off goats, frogs, tadpoles and wardens too)"), Family.UNKNOWN, 0));
-        } else if (mhWith >= 5 && mhTypes >= 3 && mhWithout == 0 && mhScale == 0) {
+        } else if (proto >= PROTO_1_16 && mhWith >= 5 && mhTypes >= 3 && mhWithout == 0 && mhScale == 0) {
             ev.add(new Evidence("entities", "every mob arrived with max_health and none with scale (" + mhWith + " mobs, CraftBukkit/Spigot)", Family.BUKKIT, 2, true));
         }
         if (weatherAtJoin.contains("-R")) {
@@ -2993,6 +3453,24 @@ public final class ServerSoftware {
             ev.add(new Evidence("time", String.format(Locale.ROOT, "time sent per clock every tick, %.0f/s (Purpur)", rate), Family.PAPER, 3).cfg(CFG_ADVANCE_TIME));
         }
 
+        String carpetFork = null;
+        if (carpet != null) {
+            String version = carpet.startsWith("carpet-") ? carpet.substring("carpet-".length()) : "";
+            for (String fork : PAPER_FORKS) if (version.toLowerCase(Locale.ROOT).startsWith(fork.toLowerCase(Locale.ROOT) + "-")) carpetFork = fork;
+            if (carpetFork != null) {
+                ev.add(new Evidence("channels", "carpet:hello says \"" + carpet + "\" (" + carpetFork + "'s built-in Carpet protocol, brand not needed)", Family.PAPER, 3));
+                if (carpetFork.equals("Leaves")) leaves = true;
+            } else {
+                ev.add(new Evidence("channels", "carpet:hello says \"" + carpet + "\" (the Carpet mod)", Family.FABRIC, chatTypes.contains("paper:raw") ? 0 : 2));
+            }
+        }
+        boolean sakura = fusesFake >= 1 && fusesReal == 0;
+        if (sakura) {
+            ev.add(new Evidence("entities", fusesFake + " primed TNT kept jumping between 79 and 69 ticks instead of counting down (Sakura sends a fake fuse)", Family.PAPER, 3));
+        } else if (fusesReal >= 1) {
+            ev.add(new Evidence("entities", fusesReal + " primed TNT counted down normally (not Sakura)", Family.UNKNOWN, 0));
+        }
+
         if (leavesProto) {
             leaves = true;
             leavesCfg = CFG_BLADEREN;
@@ -3001,10 +3479,13 @@ public final class ServerSoftware {
             leaves = true;
             leavesCfg = CFG_LEAVES_EMPTY;
             ev.add(new Evidence("channels", "empty minecraft:register with a Leaves brand (Leaves with bladeren off)", Family.PAPER, 0).cfg(CFG_LEAVES_EMPTY));
+        } else if (emptyRegister && brandLower.equals("horizon")) {
+            horizon = true;
+            ev.add(new Evidence("channels", "empty minecraft:register with a Horizon brand (Horizon)", Family.PAPER, 0).cfg(CFG_HORIZON_REGISTER));
         } else if (emptyRegister) {
             divine = true;
             divineWhy.add("empty channel list", CFG_DIVINE_REGISTER);
-            ev.add(new Evidence("channels", "empty minecraft:register sent after login (DivineMC)", Family.PAPER, 0).cfg(CFG_DIVINE_REGISTER));
+            ev.add(new Evidence("channels", "empty minecraft:register sent after login (DivineMC" + (proto == PROTO_26_1 ? "; Horizon sends one too)" : ")"), Family.PAPER, 0).cfg(CFG_DIVINE_REGISTER));
         }
 
         boolean zombiePurpur = proto >= PROTO_1_21_11 && zh15 > 0 && zh25 == 0;
@@ -3080,7 +3561,7 @@ public final class ServerSoftware {
         if (canvasSorted) {
             ev.add(new Evidence("chunks", "block entities listed in section order (Canvas block-entity storage)", Family.PAPER, 0));
         }
-        boolean universeEquipment = !batched && equipDups >= 3 && equipDupIds >= 2 && equipOrphans == 0;
+        boolean universeEquipment = proto >= PROTO_1_21 && !batched && equipDups >= 3 && equipDupIds >= 2 && equipOrphans == 0;
         if (universeEquipment) {
             ev.add(new Evidence("entities", equipDups + " spawning mobs got their equipment sent twice and never before they appeared (UniverseSpigot async entity tracker)", Family.PAPER, 0).cfg(CFG_UNIVERSE_TRACKER));
         } else if (equipOrphans >= 2) {
@@ -3182,10 +3663,10 @@ public final class ServerSoftware {
         long sinceJoin = joinedAt > 0 ? System.currentTimeMillis() - joinedAt : -1;
         boolean oldKeepAlive = proto <= PROTO_1_21_5;
         if ((ka > 0 || firstKa > 0) && proto < 340) {
-            notes.add("Keep-alive timing is not compared, the server is older than 1.12.2.");
+            if (proto != PROTO_1_8) notes.add("Keep-alive timing is not compared, the server is older than 1.12.2.");
         } else if (ka <= 0 && firstKa > 0 && joinedAt > 0) {
             long first = firstKa - joinedAt;
-            if (first <= 4000 && oldKeepAlive) ev.add(new Evidence("keep-alive", "first keep-alive " + Math.max(first, 0) + " ms after joining (Purpur's alternate keep-alive; Paper up to 1.21.5 waits 15 s)", Family.PAPER, 3).cfg(CFG_ALT_KEEPALIVE));
+            if (first <= 4000 && oldKeepAlive) ev.add(new Evidence("keep-alive", "first keep-alive " + Math.max(first, 0) + " ms after joining (old vanilla and Spigot send one at once, the rhythm needs a second one)", Family.UNKNOWN, 0));
             else if (first <= 4000) ev.add(new Evidence("keep-alive", "first keep-alive " + Math.max(first, 0) + " ms after joining (Paper sends one every second)", Family.PAPER, 3));
             else if (first >= 13000 && first <= 18000 && oldKeepAlive) ev.add(new Evidence("keep-alive", "first keep-alive " + first / 1000 + " s after joining (vanilla's 15 s, which Paper kept up to 1.21.5)", Family.VANILLA, 1));
             else if (first >= 13000 && first <= 18000) ev.add(new Evidence("keep-alive", "first keep-alive " + first / 1000 + " s after joining (vanilla's 15 s)", Family.VANILLA, 2, true));
@@ -3194,7 +3675,8 @@ public final class ServerSoftware {
         } else if (ka <= 0 && firstKa == 0 && sinceJoin > 18000 && proto >= 340) {
             ev.add(new Evidence("keep-alive", "no keep-alive in the first " + sinceJoin / 1000 + " s (not Paper's 1 s or vanilla's 15 s; CraftBukkit/Spigot wait 25 s)", Family.BUKKIT, 2, true));
         } else if (ka > 0) {
-            if (ka < 4000 && oldKeepAlive) ev.add(new Evidence("keep-alive", "every ~" + ka + " ms (Purpur's alternate keep-alive; Paper up to 1.21.5 uses 15 s)", Family.PAPER, 3).cfg(CFG_ALT_KEEPALIVE));
+            if (ka >= 1500 && ka < 4000 && oldKeepAlive) ev.add(new Evidence("keep-alive", "every ~" + ka + " ms (servers up to 1.12.1 send one every 2 s)", Family.UNKNOWN, 0));
+            else if (ka < 4000 && oldKeepAlive) ev.add(new Evidence("keep-alive", "every ~" + ka + " ms (Purpur's alternate keep-alive; Paper up to 1.21.5 uses 15 s)", Family.PAPER, 3).cfg(CFG_ALT_KEEPALIVE));
             else if (ka < 4000) ev.add(new Evidence("keep-alive", "every ~" + ka + " ms (Paper sends one per second)", Family.PAPER, 3));
             else if (ka >= 20000 && ka <= 30000) ev.add(new Evidence("keep-alive", "every ~" + ka + " ms (Spigot uses 25 s)", Family.BUKKIT, 3, true));
             else if (ka >= 12000 && ka < 20000 && oldKeepAlive) ev.add(new Evidence("keep-alive", "every ~" + ka + " ms (vanilla timing, which Paper kept up to 1.21.5)", Family.VANILLA, 1));
@@ -3217,14 +3699,27 @@ public final class ServerSoftware {
         boolean noBrand = brandFirst == null && done && System.currentTimeMillis() - doneAt > 1500;
         String tabShape = tabActions.isEmpty() ? null : String.join(",", tabActions);
         boolean picoTab = "ADD_PLAYER,UPDATE_LISTED".equals(tabShape);
+        boolean limboAuthChannel = payloads.stream().anyMatch(p -> p.startsWith("limboauth:mod/"));
         boolean nanoTab = "ADD_PLAYER,UPDATE_GAME_MODE,UPDATE_LISTED".equals(tabShape);
         boolean loohpTab = "ADD_PLAYER,UPDATE_DISPLAY_NAME,UPDATE_GAME_MODE,UPDATE_LATENCY,UPDATE_LISTED".equals(tabShape);
         boolean oldBackend = packsReceived && packsEmpty;
         boolean nativeClient = clientSide == nativeProtocol();
         boolean tpGate = !oldBackend && clientSide >= 107;
-        boolean picoTeleport = tpGate && teleportId == 0;
-        if (picoTeleport) {
-            ev.add(new Evidence("join", "your first teleport id is 0 (Mojang's server code starts at 1, PicoLimbo never counts)", Family.CUSTOM, 3));
+        boolean zeroTeleport = tpGate && teleportId == 0;
+        if (zeroTeleport) {
+            ev.add(new Evidence("join", "your first teleport id is 0 (Mojang's server code starts at 1; PicoLimbo and MCHPRS never count)", Family.CUSTOM, 3));
+        }
+        boolean mchprsPack = packs.contains("mchprs:core");
+        if (mchprsPack) {
+            ev.add(new Evidence("config", "known pack mchprs:core (MCHPRS, brand not needed)", Family.CUSTOM, 5));
+        }
+        boolean bareiron = joinedAt > 0 && seed == BAREIRON_SEED;
+        if (bareiron) {
+            ev.add(new Evidence("login", "hashed seed 0123456789ABCDEF in the login packet (bareiron hardcodes it)", Family.CUSTOM, 5));
+        }
+        boolean glowstonePing = pingFlags != null && (pingFlags & STATUS_GLOWSTONE) != 0;
+        if (glowstonePing) {
+            ev.add(new Evidence("ping", "the server list answer carries an empty mod list that is not Forge's (Glowstone always adds it)", Family.CUSTOM, 4));
         }
         boolean regOrder = configDone && regFirst != null && !regFirst.equals("minecraft:worldgen/biome") && !oldBackend && clientSide >= 766;
         if (regOrder) {
@@ -3294,7 +3789,7 @@ public final class ServerSoftware {
         if (brandPlay && !brandConfig && !oldBackend && nativeClient) {
             ev.add(new Evidence("config", "brand sent only after the login packet, never in the configuration (LOOHP Limbo, LimboAPI)", Family.CUSTOM, 2));
         }
-        boolean pumpkinTab = selfTab.equals(PUMPKIN_TAB);
+        boolean pumpkinTab = selfTab.equals(PUMPKIN_TAB) || selfTab.equals(PUMPKIN_NEW_TAB);
         boolean limboApiTab = selfTab.equals(LIMBOAPI_TAB);
         if (emptyBlockTags) {
             ev.add(new Evidence("config", blockTags[0] + " block tags sent without a single block in them (PicoLimbo)", Family.CUSTOM, 3));
@@ -3315,7 +3810,7 @@ public final class ServerSoftware {
         }
         if (tabShape != null && (picoTab || nanoTab || loohpTab)) {
             Evidence tabEntry = new Evidence("join", "your tab-list entry only carries " + tabShape.toLowerCase(Locale.ROOT).replace(',', '/')
-                    + (picoTab ? " (PicoLimbo)" : nanoTab ? " (NanoLimbo)" : " (LOOHP Limbo)"), Family.CUSTOM, 1);
+                    + (picoTab ? " (PicoLimbo, FerrumC)" : nanoTab ? " (NanoLimbo)" : " (LOOHP Limbo)"), Family.CUSTOM, 1);
             ev.add(nanoTab ? tabEntry.cfg(CFG_NANO_TAB) : tabEntry);
         } else if (!selfTab.isEmpty() && !selfTab.contains("INITIALIZE_CHAT") && !oldBackend) {
             ev.add(new Evidence("join", "your own tab-list entry came without initialize_chat ("
@@ -3327,6 +3822,7 @@ public final class ServerSoftware {
         boolean tp44 = tpGate && teleportId == 44;
         boolean limboApi = tp44 || padding;
         if (limboApi) {
+            if (limboAuthChannel) ev.add(new Evidence("channels", "a limboauth:mod/ payload (LimboAuth's login world, brand not needed)", Family.CUSTOM, 2));
             String why = padding && tp44 ? "registry entries named limboapi_padding_N and first teleport id 44 (LimboAPI)"
                     : padding ? "registry entries named limboapi_padding_N (LimboAPI fills registry gaps)" : "your first teleport id is 44 (LimboAPI hardcodes it)";
             ev.add(new Evidence(padding ? "registry" : "join", why, Family.CUSTOM, 5));
@@ -3336,24 +3832,22 @@ public final class ServerSoftware {
         boolean minestomLogin = noLevels && maxP == 0;
         boolean steelLike = biomeServerNbt && packsReceived && !features && !rawChat;
         String limboKind = limboApi || limboApiTab ? "LimboAPI"
+                : mchprsPack ? "MCHPRS"
+                : bareiron ? "bareiron"
+                : glowstonePing ? "Glowstone"
                 : rawChat || pumpkinTab ? "Pumpkin"
-                : emptyBlockTags || picoTeleport ? "PicoLimbo"
+                : emptyBlockTags || (zeroTeleport && limbo && picoTab && !brandLower.startsWith("ferrumc")) ? "PicoLimbo"
                 : nanoLogin || nanoAbilities || nanoTeleport || nanoTab || "NanoLimbo".equals(renamed) ? "NanoLimbo"
                 : loohpBatches || (biomeServerNbt && !packsReceived) || noVanillaLevel || loohpTab || done && maxP < 0 ? "LOOHP Limbo"
                 : steelLike ? "SteelMC"
-                : biomeSingle || trimmedTags && noBrand ? "QuasarMC"
+                : (biomeSingle || trimmedTags) && (noBrand || brandLower.contains("quasar")) ? "QuasarMC"
                 : minestomLogin || "nanos".equals(kaIds) || tagsForEmptyRegistries ? "Minestom"
+                : zeroTeleport && limbo && !brandLower.contains("redstone") ? "PicoLimbo"
                 : null;
-        String byBrand = brandLower.contains("nanolimbo") ? "NanoLimbo"
-                : brandLower.contains("picolimbo") ? "PicoLimbo"
-                : brandLower.contains("minestom") ? "Minestom"
-                : brandLower.contains("quasar") ? "QuasarMC"
-                : brandLower.equals("limbo") ? "LOOHP Limbo"
-                : brandLower.equals("pumpkin") ? "Pumpkin"
-                : brandLower.equals("steel") ? "SteelMC"
-                : brandLower.startsWith("ferrumc") ? "FerrumC"
-                : brandLower.startsWith("limboapi (") ? "LimboAPI"
-                : null;
+        String byBrand = scratchBrand(brandLower);
+        boolean tabOnly = ("NanoLimbo".equals(limboKind) && !nanoLogin && !nanoAbilities && !nanoTeleport && !"NanoLimbo".equals(renamed))
+                || ("LOOHP Limbo".equals(limboKind) && !loohpBatches && !(biomeServerNbt && !packsReceived) && !noVanillaLevel && !(done && maxP < 0));
+        if (tabOnly && byBrand != null && SCRATCH_SOFTWARE.contains(byBrand)) limboKind = null;
         boolean vfWorld = !packsReceived && maxP == 1 && levels.size() == 1 && "minecraft:overworld".equals(levels.get(0));
         boolean vfPing = pingName != null && pingName.toLowerCase(Locale.ROOT).startsWith("veloflame") && vfWorld && limboKind == null && byBrand == null;
         boolean veloflameLimbo = limbo && !limboApi && !sonarLimbo && ("veloflame".equals(brandLower) || vfPing);
@@ -3377,7 +3871,10 @@ public final class ServerSoftware {
                 ev.add(new Evidence("join", "first teleport id " + teleportId + " is random, not a counter (NullCordX verification world)", Family.UNKNOWN, 0));
             }
         }
-        if (nanoTeleport) {
+        if (botFilterWorld) {
+            if (proxy == null || !proxy.contains("BotFilter")) proxy = proxy == null || proxy.equals("a proxy") || proxy.equals("BungeeCord") ? "BotFilter" : appendProxy(proxy, "BotFilter");
+            ev.add(new Evidence("join", "first teleport id " + BOTFILTER_ID + " with max players 1 (BotFilter hardcodes both in its check world)", Family.CUSTOM, 5));
+        } else if (nanoTeleport) {
             ev.add(new Evidence("join", "your first teleport keeps the yaw relative (NanoLimbo)", Family.CUSTOM, 3));
         } else if (tpGate && !veloflameLimbo && !ncxLimbo && teleportId != Integer.MIN_VALUE && teleportId != 0 && teleportId != 1 && teleportId != 44) {
             ev.add(new Evidence("join", "first teleport id " + teleportId + " (Mojang's server code starts at 1)", Family.CUSTOM, 2));
@@ -3396,7 +3893,7 @@ public final class ServerSoftware {
             ev.add(new Evidence("login", (noLevels ? "empty dimension list" : "0 max players") + " in the login packet (custom server)", Family.CUSTOM, 1));
         }
 
-        if (("BungeeCord".equals(proxy) || "NullCordX".equals(proxy)) && maxP > 0 && !ncxLimbo) {
+        if (proxy != null && BUNGEE_FAMILY.contains(proxy) && maxP > 0 && !ncxLimbo) {
             ev.add(new Evidence("login", "max players " + maxP + " (" + proxy + " sends its tab size)", Family.UNKNOWN, 0)
                     .cfg("BungeeCord config.yml listeners[].tab_size (default 60, shows it)"));
         }
@@ -3418,6 +3915,8 @@ public final class ServerSoftware {
         if (pufferfishCmd) {
             ev.add(new Evidence("commands", "pufferfish command (Pufferfish or Pluto, shown to ops)", Family.PAPER, plutoCmd ? 0 : 3).cfg(CFG_OP_FORK_COMMAND));
         }
+        boolean silkardCmd = roots.contains("silkard") || namespaces.contains("silkard");
+        if (silkardCmd) ev.add(new Evidence("commands", "silkard command (Silkard's own, offered to everyone)", Family.MODDED_BUKKIT, 3).cfg(CFG_TAB_COMPLETE));
         if (plazmaCmd) ev.add(new Evidence("commands", "plazma command (Plazma's own command, shown to ops)", Family.PAPER, 3).cfg(CFG_OP_FORK_COMMAND));
         boolean bukkitCmds = namespaces.contains("bukkit") || roots.contains("icanhasbukkit");
         if (bukkitCmds) ev.add(new Evidence("commands", "Bukkit commands present (bukkit:, icanhasbukkit)", Family.BUKKIT, 2).cfg(CFG_BUKKIT_TREE));
@@ -3459,9 +3958,8 @@ public final class ServerSoftware {
         if (golemMembar) {
             ev.add(new Evidence("commands", "membar next to tpsbar, without Purpur's rambar (GolemPaper's own command, shown to ops)", Family.PAPER, golemNamespace ? 0 : 3).cfg(CFG_GOLEM_COMMAND));
         }
-        if (namespaces.contains("multipaper") || (roots.contains("mpdebug") && roots.contains("mpmap"))) {
-            notes.add("MultiPaper commands are offered (multipaper: namespace or mpdebug + mpmap), so this looks like MultiPaper, not ShreddedPaper.");
-        }
+        boolean multiPaper = namespaces.contains("multipaper") || (roots.contains("mpdebug") && roots.contains("mpmap"));
+        if (multiPaper) ev.add(new Evidence("commands", "mpdebug, mpmap and servers commands (MultiPaper's own, offered to everyone)", Family.PAPER, 3).cfg(CFG_TAB_COMPLETE));
         int pluginsArgs = pluginsArguments;
         if (bukkitCmds && pluginsArgs == 0) {
             ev.add(new Evidence("commands", "/plugins takes no argument (Paper's version of the command)", Family.PAPER, 2));
@@ -3472,10 +3970,17 @@ public final class ServerSoftware {
             ev.add(new Evidence("commands", "list/random are offered without op (Paper hides them)", Family.BUKKIT, 1, true)
                     .cfg("commands.yml ignore-vanilla-permissions (default false, shows it), permissions.yml minecraft.command.list/random; " + CFG_TAB_COMPLETE));
         }
-        boolean foliaTree = bukkitCmds && roots.contains("msg") && !roots.contains("teammsg") && !roots.contains("trigger");
+        boolean namespaced = roots.stream().anyMatch(r -> r.startsWith("minecraft:") || r.startsWith("bukkit:"));
+        boolean foliaTree = bukkitCmds && !roots.contains("teammsg") && !roots.contains("trigger") && !roots.contains("minecraft:teammsg") && !roots.contains("minecraft:trigger")
+                && (namespaced ? roots.contains("minecraft:msg") && roots.contains("minecraft:me")
+                        : roots.contains("msg") && roots.contains("me") && !roots.contains("emsg") && !roots.contains("etell"));
         if (foliaTree) ev.add(new Evidence("commands", "no teammsg/tm/trigger (Folia removes them)", Family.PAPER, 0));
 
-        if (sectionSuffix && proxy == null && !leaves) {
+        boolean acaBrand = sectionSuffix && (channels.contains("lc:brand") || roots.stream().anyMatch(r -> r.startsWith("anticheataddition")));
+        if (acaBrand) {
+            ev.add(new Evidence("brand", "brand replaced by the AntiCheatAddition plugin (it adds a hidden colour-reset code)", Family.UNKNOWN, 0)
+                    .cfg("AntiCheatAddition config.yml BrandHider.enabled (default true, shows it)"));
+        } else if (sectionSuffix && proxy == null && !leaves) {
             divine = true;
             divineWhy.add("hidden colour-reset code after the brand", CFG_DIVINE_BRAND);
             ev.add(new Evidence("brand", "brand ends with a hidden colour-reset code (DivineMC)", Family.PAPER, 0).cfg(CFG_DIVINE_BRAND));
@@ -3497,16 +4002,26 @@ public final class ServerSoftware {
             ev.add(new Evidence("ping", "server list shows " + sample + " player names (Spigot and Paper cap it at 12)", Family.BUKKIT, 1, true).cfg(CFG_SAMPLE));
         }
 
+        boolean fmlLegacyBrand = brandLower.equals("fml,forge") || brandLower.startsWith("fml,forge,") || brandLower.endsWith(",fml,forge");
         if (arclightBrand) ev.add(new Evidence("brand", backendBrand + " (Arclight)", Family.MODDED_BUKKIT, 3));
         else if (brandLower.equals("fabric") || brandLower.endsWith(",fabric")) ev.add(new Evidence("brand", backendBrand, Family.FABRIC, 1));
         else if (brandLower.equals("quilt") || brandLower.endsWith(",quilt")) ev.add(new Evidence("brand", backendBrand, Family.QUILT, 1));
-        else if (brandLower.equals("forge")) ev.add(new Evidence("brand", "forge", Family.FORGE, 1));
+        else if (brandLower.equals("forge") || (fmlLegacyBrand && !brandLower.contains("sponge"))) ev.add(new Evidence("brand", backendBrand, Family.FORGE, 1));
         else if (brandLower.equals("neoforge")) ev.add(new Evidence("brand", "neoforge", Family.NEOFORGE, 1));
-        else if (brandLower.equals("sponge")) ev.add(new Evidence("brand", "sponge", Family.SPONGE, 1));
+        else if (brandLower.startsWith("sponge") || brandLower.contains(",sponge")) ev.add(new Evidence("brand", backendBrand, Family.SPONGE, 1));
         else if (brandLower.equals("vanilla")) ev.add(new Evidence("brand", "vanilla", Family.VANILLA, 1));
+        else if (byBrand != null && SCRATCH_SOFTWARE.contains(byBrand) && !bukkitCmds && !chatTypes.contains("paper:raw")) {
+            ev.add(new Evidence("brand", backendBrand + (byBrand.equalsIgnoreCase(backendBrand) ? "" : " (" + byBrand + ")") + ", a server written from scratch", Family.CUSTOM, 4));
+        }
 
         int paper = score(ev, Family.PAPER);
         int bukkit = score(ev, Family.BUKKIT);
+        boolean bukkitBeat = bukkitRhythm();
+        if (bukkit > 0 && !bukkitBeat && ev.stream().noneMatch(e -> e.weight() > 0 && !"keep-alive".equals(e.signal()) && (e.family() == Family.BUKKIT || e.family() == Family.MODDED_BUKKIT))) {
+            ev.replaceAll(e -> "keep-alive".equals(e.signal()) && e.family() == Family.BUKKIT
+                    ? new Evidence(e.signal(), e.detail() + ", but nothing else here is Bukkit's and one late keep-alive can be lag", Family.UNKNOWN, 0) : e);
+            bukkit = 0;
+        }
         int vanilla = score(ev, Family.VANILLA);
         int neo = score(ev, Family.NEOFORGE), forge = score(ev, Family.FORGE), sponge = score(ev, Family.SPONGE);
         int fabric = score(ev, Family.FABRIC), quilt = score(ev, Family.QUILT);
@@ -3532,27 +4047,86 @@ public final class ServerSoftware {
                 ev.add(new Evidence("entities", (mobLists - mobOxygen) + "/" + mobLists + " mobs arrived without oxygen_bonus (not Forge/NeoForge-based)", Family.UNKNOWN, 0));
             }
         }
-        boolean forgeHybrid = forge - rootForge >= 4 && bukkitCmds && !chatTypes.contains("paper:raw");
-        boolean timedHybrid = (neo - rootNeo >= 4 || fabricPing) && bukkitCmds && paper < 3 && !chatTypes.contains("paper:raw")
-                && (jm == JoinMessage.LITERAL || (ka >= 20000 && ka <= 30000));
-        boolean moddedBukkit = arclightLoader != null || arclightPack || loaderWrapped || forgeHybrid || timedHybrid;
+        boolean forgeHybrid = forge - rootForge >= 4 && (bukkitCmds || resultSlot || ownDataEarly || bukkitBeat) && !chatTypes.contains("paper:raw");
+        boolean timedHybrid = (neo - rootNeo >= 4 || fabricPing) && paper < 3 && !chatTypes.contains("paper:raw")
+                && (bukkitBeat || (bukkitCmds && (jm == JoinMessage.LITERAL || (ka >= 20000 && ka <= 30000))));
+        boolean fabricHybrid = fabricPing && bukkitCmds && arclightLoader == null && !arclightPack && !chatTypes.contains("paper:raw");
+        if (fabricHybrid) {
+            ev.add(new Evidence("commands", "Bukkit commands on a server that also speaks Fabric API's networking", Family.MODDED_BUKKIT, 3));
+        }
+        boolean fmlPing = proxy == null && pingFlags != null && (pingFlags & STATUS_FORGE_DATA) != 0;
+        boolean legacyHybrid = proto < PROTO_1_13 && (fmlLegacyBrand || fmlPing) && (resultSlot || bukkit >= 4) && sponge == 0 && !brandLower.contains("sponge");
+        if (legacyHybrid) {
+            ev.add(new Evidence("join", "Bukkit's join order on a server that offers Forge mods" + (fmlPing ? " in the server list" : ""), Family.MODDED_BUKKIT, 3));
+        }
+        boolean moddedBukkit = arclightLoader != null || arclightPack || loaderWrapped || forgeHybrid || timedHybrid || fabricHybrid || legacyHybrid || listedHybrid != null || (loaderPing != null && bukkit >= 2);
+        boolean brandHybrid = !moddedBukkit && bukkit >= 2 && !chatTypes.contains("paper:raw") && HYBRID_BRANDS.stream().anyMatch(h -> h.equalsIgnoreCase(brandLower));
+        if (brandHybrid) {
+            ev.add(new Evidence("brand", "\"" + backendBrand + "\" is a server for mods and plugins, and the packets are Bukkit's", Family.MODDED_BUKKIT, 3));
+            moddedBukkit = true;
+        }
 
         Family family;
         boolean moddedEvidence = neo > 0 || forge > 0 || fabric > 0 || quilt > 0;
+        long firstBeat = firstKa > 0 && joinedAt > 0 ? firstKa - joinedAt : -1;
+        boolean vanillaBeat = ka > 0 ? ka >= 12000 && ka < 20000 && (firstBeat < 0 || firstBeat >= 10000) : firstBeat >= 13000 && firstBeat <= 18000;
+        boolean paperClock = proto >= PROTO_1_12_2 && proto <= PROTO_1_21_5 && vanillaBeat && bukkit >= 2 && !moddedEvidence && !moddedBukkit
+                && custom < 4 && sponge < 3 && !brandLower.contains("sponge") && !chatTypes.contains("paper:raw");
+        boolean bukkit18 = proto == PROTO_1_8 && bukkit >= 2 && !moddedEvidence && !moddedBukkit && custom < 4 && sponge < 3 && !brandLower.contains("sponge");
+        boolean sportJoin = bukkit18 && debugSlot;
+        boolean slowBeat = bukkit18 && ka >= 12000 && ka < 20000;
+        boolean pandaMessage = bukkit18 && jm == JoinMessage.TRANSLATED;
+        boolean pandaClock = bukkit18 && slowClock;
+        boolean bareSpawns = bukkit18 && headless >= 3 && headed == 0 && mobHeads > 0;
+        boolean bareKnown = bareSpawns && BARE_SPAWN_FORKS.contains(String.valueOf(knownName(backendBrand)));
+        boolean oldPaper = paperClock || paperEvent || paperTree || paperView || sportJoin || slowBeat || pandaMessage || pandaClock || bareKnown || (offhandSlot && proto <= PROTO_1_20_1);
+        if (oldPaper && !moddedBukkit) {
+            ev.replaceAll(e -> e.againstPaper() && e.family() == Family.BUKKIT ? new Evidence(e.signal(), e.detail(), e.family(), e.weight(), false, e.config()) : e);
+        }
+        if (paperClock) {
+            ev.removeIf(e -> "keep-alive".equals(e.signal()) && e.family() == Family.VANILLA);
+            ev.add(new Evidence("keep-alive", "a Bukkit server that keeps vanilla's 15 s keep-alive (Paper and its forks up to 1.21.5; CraftBukkit and Spigot wait 25 s)", Family.PAPER, 3));
+            paper += 3;
+        }
+        if (sportJoin) {
+            ev.add(new Evidence("join", "the F3 debug setting was sent right after your hotbar slot (on 1.8 only SportPaper does that)", Family.PAPER, 4));
+            paper += 4;
+        }
+        if (slowBeat) {
+            ev.add(new Evidence("keep-alive", "a 1.8 server that waits about 15 s between keep-alives (NachoSpigot from June 2021 to March 2022, or WindSpigot with modern-keep-alive; all others send one every 2 s)", Family.PAPER, 3)
+                    .cfg("WindSpigot".equals(knownName(backendBrand)) ? CFG_WIND_BEAT : null));
+            paper += 3;
+        }
+        if (pandaMessage) {
+            ev.replaceAll(e -> "join-msg".equals(e.signal()) && e.family() == Family.PAPER ? new Evidence("join-msg", "join message is translatable (on 1.8 only PandaSpigot and its forks do that)", Family.PAPER, 3) : e);
+            paper += 2;
+        }
+        if (pandaClock) {
+            ev.add(new Evidence("time", "the world time comes every 100 ticks instead of every 20 (DashSpigot, or PandaSpigot from before 2026-09-29)", Family.PAPER, 3).cfg(CFG_PANDA_CLOCK));
+            paper += 3;
+        }
+        if (bareSpawns) {
+            ev.add(new Evidence("entities", headless + " items or falling blocks arrived without a head rotation (FlamePaper, KigPaper, NachoSpigot, WindSpigot and SportPaper skip it; Spigot, PaperSpigot and PandaSpigot do not)", Family.PAPER, bareKnown ? 3 : 1));
+            paper += bareKnown ? 3 : 1;
+        }
         int againstPaper = 0;
         for (Evidence e : ev) if (e.againstPaper()) againstPaper++;
-        boolean paperContradicted = !chatTypes.contains("paper:raw") && againstPaper >= 2;
+        boolean paperContradicted = !oldPaper && !offhandSlot && !chatTypes.contains("paper:raw") && againstPaper >= 2;
+        boolean otherBrand = !brandLower.isEmpty() && !brandLower.equals("vanilla");
+        boolean vanillaProven = !otherBrand || (plainItems && proto < PROTO_1_17 && selfIn >= 2)
+                || ev.stream().anyMatch(e -> e.family() == Family.VANILLA && e.againstPaper());
         if (neo >= 4 && paper >= 3 && paperApi) family = Family.HYBRID;
         else if (moddedBukkit) family = Family.MODDED_BUKKIT;
         else if (custom >= 4 && !chatTypes.contains("paper:raw")) family = Family.CUSTOM;
         else if (sponge >= 3) family = Family.SPONGE;
         else if (paper >= 3 && (paperApi || !moddedEvidence) && !paperContradicted) family = Family.PAPER;
         else if (bukkit >= 2) family = Family.BUKKIT;
+        else if (sponge > 0) family = Family.SPONGE;
         else if (neo > 0) family = Family.NEOFORGE;
         else if (forge > 0) family = Family.FORGE;
         else if (quilt > 0) family = Family.QUILT;
         else if (fabric > 0) family = Family.FABRIC;
-        else if (vanilla > 0) family = Family.VANILLA;
+        else if (vanilla > 0 && vanillaProven) family = Family.VANILLA;
         else family = Family.UNKNOWN;
 
         int structural = 0;
@@ -3566,8 +4140,9 @@ public final class ServerSoftware {
         }
         String confidence = structural >= 6 ? "high" : structural >= 3 ? "medium" : "low";
 
-        String software = name(family, backendBrand, ev, notes, clientSide != nativeProtocol() || !configPhase);
-        if (family == Family.BUKKIT) {
+        boolean newFork = unknownFork(backendBrand, proxy == null ? pingName : null);
+        String software = name(family, backendBrand, ev, notes, clientSide != nativeProtocol() || !configPhase, newFork);
+        if (family == Family.BUKKIT && !PAPER_FORKS.contains(software) && !newFork) {
             String known = knownName(backendBrand);
             int radius = trackRadius;
             boolean miscBeyond = radius >= 3 && farMisc > SPIGOT_MISC_LIMIT;
@@ -3580,6 +4155,7 @@ public final class ServerSoftware {
                 ev.add(new Evidence("entities", "a " + farOtherType + " was sent " + Math.round(farOther) + " blocks away (beyond Spigot's misc 32 / other 64 default)", Family.UNKNOWN, 0).cfg(CFG_MISC_TRACKING));
             }
             boolean spigotProven = false;
+            boolean craftBrand = "CraftBukkit".equals(known) || backendBrand == null || backendBrand.isBlank();
             if (respawnRadius > 0) {
                 software = "Spigot";
                 spigotProven = true;
@@ -3587,12 +4163,14 @@ public final class ServerSoftware {
                 if (beyondSpigot) {
                     notes.tag("Mobs are sent from beyond Spigot's default 48 blocks, so its entity-tracking-range in spigot.yml was raised.", CFG_TRACKING);
                 }
-            } else if (uncappedSample && !"Spigot".equals(known)) {
+            } else if (uncappedSample && craftBrand) {
                 software = "CraftBukkit";
                 notes.name("CraftBukkit: the server list sample is not capped at 12 names like Spigot's.", CFG_SAMPLE, "CraftBukkit".equals(known));
             } else if (beyondSpigot) {
                 if ("Spigot".equals(known)) {
                     notes.tag("Brand says Spigot, but mobs are sent from beyond Spigot's default 48 blocks (raised entity-tracking-range in spigot.yml, or CraftBukkit).", CFG_TRACKING);
+                } else if (!craftBrand) {
+                    notes.tag("Mobs are sent from beyond Spigot's default 48 blocks (raised entity-tracking-range in spigot.yml; CraftBukkit has no limit, but it always calls itself CraftBukkit).", CFG_TRACKING);
                 } else {
                     software = "CraftBukkit";
                     notes.name("CraftBukkit: Bukkit server without Spigot's entity tracking limits (mobs sent " + Math.round(farthest)
@@ -3610,6 +4188,8 @@ public final class ServerSoftware {
             } else if (beyondSpigotMisc) {
                 if ("Spigot".equals(known)) {
                     notes.tag("Brand says Spigot, but misc/vehicle entities are sent beyond Spigot's default 32/64 blocks (raised entity-tracking-range in spigot.yml, or CraftBukkit).", CFG_MISC_TRACKING);
+                } else if (!craftBrand) {
+                    notes.tag("Misc/vehicle entities are sent beyond Spigot's default 32/64 blocks (raised entity-tracking-range in spigot.yml; CraftBukkit has no limit, but it always calls itself CraftBukkit).", CFG_MISC_TRACKING);
                 } else {
                     software = "CraftBukkit";
                     notes.name("CraftBukkit: misc/vehicle entities sent beyond Spigot's default 32/64 blocks (a " + (miscBeyond ? farMiscType : farOtherType)
@@ -3662,11 +4242,24 @@ public final class ServerSoftware {
             if (golemMods > 0) golemSupport.add("a golem: attribute modifier", CFG_GOLEM_MODIFIER);
             if (cullFar) golemSupport.add(golemCulling ? "far chunks culled below the surface and re-sent" : "far chunks sent without their bottom section", CFG_GOLEM_CULLING);
             boolean golemPackets = !golemReasons.isEmpty() && golemAgainst.isEmpty();
-            if (golem) {
+            if (sportJoin) { fork = "SportPaper"; why = "the F3 debug setting right after your hotbar slot"; }
+            else if (slowBeat) {
+                fork = "NachoSpigot".equals(known) || "WindSpigot".equals(known) ? known : "NachoSpigot or WindSpigot";
+                why = "15 s between keep-alives on 1.8";
+                whyCfg = "WindSpigot".equals(known) ? CFG_WIND_BEAT : null;
+            }
+            else if (pandaMessage || pandaClock) {
+                fork = "PandaSpigot";
+                why = pandaMessage && pandaClock ? "translatable join message and world time only every 100 ticks on 1.8"
+                        : pandaMessage ? "translatable join message on 1.8" : "world time only every 100 ticks on 1.8";
+                whyCfg = pandaMessage ? null : CFG_PANDA_CLOCK;
+            }
+            else if (golem) {
                 fork = "GolemPaper";
                 why = (golemNamespace ? "golempaper:golem command" : "membar command") + (golemReasons.isEmpty() ? "" : ", " + golemReasons.text());
                 whyCfg = golemReasons.fixed ? null : CFG_GOLEM_COMMAND;
             }
+            else if (multiPaper) { fork = "MultiPaper"; why = "its own commands"; whyCfg = CFG_TAB_COMPLETE; }
             else if (shredded) { fork = "ShreddedPaper"; why = "mpmap command"; }
             else if (shreddedTick && (shreddedCmd || purpurFamily || "ShreddedPaper".equals(known))) {
                 fork = "ShreddedPaper";
@@ -3675,12 +4268,20 @@ public final class ServerSoftware {
             }
             else if (plutoCmd) { fork = "Pluto"; why = "pluto command"; whyCfg = CFG_OP_FORK_COMMAND; }
             else if (plazmaCmd) { fork = "Plazma"; why = "plazma command"; whyCfg = CFG_OP_FORK_COMMAND; }
+            else if (carpetFork != null && !carpetFork.equals("Leaves")) { fork = carpetFork; why = "its own Carpet protocol version"; }
+            else if (sakura) { fork = "Sakura"; why = "fake TNT fuse countdown"; }
             else if (canvas || canvasSorted) {
                 fork = "Canvas";
                 why = canvas && canvasSorted ? "ticking state without ticking step, block entities in section order"
                         : canvas ? "ticking state without ticking step" : "block entities in section order";
             }
-            else if (leaves) { fork = "Leaves"; why = CFG_BLADEREN.equals(leavesCfg) ? "bladeren protocol" : "empty channel list with the Leaves brand"; whyCfg = leavesCfg; }
+            else if (leaves) { fork = "Leaves"; why = CFG_BLADEREN.equals(leavesCfg) ? "bladeren protocol" : leavesCfg == null ? "its own Carpet protocol version" : "empty channel list with the Leaves brand"; whyCfg = leavesCfg; }
+            else if (horizon) { fork = "Horizon"; why = "empty channel list"; whyCfg = CFG_HORIZON_REGISTER; }
+            else if (divine && emptyRegister && divineWhy.texts.size() == 1 && proto == PROTO_26_1 && !"DivineMC".equals(known)) {
+                fork = "DivineMC or Horizon";
+                why = divineWhy.text();
+                whyCfg = divineWhy.config();
+            }
             else if (divine) { fork = "DivineMC"; why = divineWhy.isEmpty() ? "DivineMC-only packets" : divineWhy.text(); whyCfg = divineWhy.config(); }
             else if (golemPackets) {
                 fork = "GolemPaper";
@@ -3790,6 +4391,10 @@ public final class ServerSoftware {
                 why = null;
                 software = known;
             } else if (fork != null) {
+                if (newFork) {
+                    notes.list.removeIf(n -> n.text().startsWith("Hontun does not know the fork "));
+                    notes.add("The server calls itself " + backendBrand + ".");
+                }
                 if (known != null && !known.equals(fork) && !known.equals("Paper")) {
                     notes.name("Brand says " + known + ", but the packets point to " + fork + " (" + why + ").", whyCfg, false);
                 } else if ("Paper".equals(known)) {
@@ -3829,6 +4434,8 @@ public final class ServerSoftware {
                 } else if (known.equals("Pufferfish") || known.equals("Pluto")) {
                     notes.tag(known + " sends Paper's join packets. It is confirmed by mob AI timing: stand still for about 30 s with animals 29-32 blocks away and no other player near them"
                             + (known.equals("Pluto") ? ", by endermen landing in mid-air after a teleport" : "") + ", or by its own command if you are op.", brandConfig(known));
+                } else if (bareKnown) {
+                    notes.tag("The packets fit " + known + " (items and falling blocks arrive without a head rotation), the exact name comes from the brand.", brandConfig(known));
                 } else {
                     notes.tag("No packet signal for " + known + " yet, the fork name comes from the brand" + (pingAgrees(pingName, known) && !tabEarly && !linksEarly ? " and the server list name." : "."), brandConfig(known));
                 }
@@ -3857,6 +4464,9 @@ public final class ServerSoftware {
             } else if (ncxLimbo) {
                 software = "NullCordX verification limbo";
                 notes.name("This is NullCordX's antibot check world. It kicks you to rejoin, and the real server comes after that.", CFG_NCX_LIMBO, ncxBrandWorld);
+            } else if (botFilterWorld) {
+                software = "BotFilter verification limbo";
+                notes.name("This is BotFilter's antibot check world, the real server comes after you pass it.", null, false);
             } else if (sonarLimbo) {
                 software = "Sonar verification limbo";
                 notes.name("This is Sonar's antibot check world, the real server comes after you pass the verification.", sonarLogin ? null : CFG_SONAR_NAME, false);
@@ -3877,7 +4487,8 @@ public final class ServerSoftware {
             } else if (byBrand != null) {
                 kind = byBrand;
                 software = byBrand;
-                notes.name(byBrand + " recognised from the brand, the packets only show a custom server.",
+                boolean packetsAgree = ev.stream().anyMatch(e -> e.family() == Family.CUSTOM && !"brand".equals(e.signal()));
+                notes.name(byBrand + " recognised from the brand, " + (packetsAgree ? "the packets only show a custom server." : "nothing in the packets contradicts it."),
                         "NanoLimbo".equals(byBrand) ? "NanoLimbo settings.yml brandName.enable (default true, shows it) and brandName.content" : null, true);
             } else if (limbo && !packsReceived && c < 8) {
                 software = "Limbo server";
@@ -3889,34 +4500,58 @@ public final class ServerSoftware {
                 String limboName = arrow < 0 ? "" : backendBrand.substring(arrow + 4).trim();
                 if (!limboName.isEmpty()) software = "LimboAPI (" + (limboName.length() > 32 ? limboName.substring(0, 32) : limboName) + ")";
             }
-            boolean lightweight = veloflameLimbo || ncxLimbo || sonarLimbo || (kind != null && LIMBO_SOFTWARE.contains(kind)) || "Limbo server".equals(software);
+            if ("LimboAPI".equals(kind) && limboAuthChannel) software = "LimboAPI (LimboAuth)";
+            if (software.equals("LimboAPI (LimboAuth)")) notes.add("This is LimboAuth's login world, the real server comes after you log in.");
+            else if (software.equals("LimboAPI (LimboFilter)")) notes.add("This is LimboFilter's antibot check world, the real server comes after you pass it.");
+            boolean lightweight = veloflameLimbo || ncxLimbo || botFilterWorld || sonarLimbo || (kind != null && LIMBO_SOFTWARE.contains(kind)) || "Limbo server".equals(software);
             notes.add("Not built on Mojang's server code: " + (lightweight ? "a lightweight limbo/lobby server."
                     : "Pumpkin".equals(kind) ? "a from-scratch full server." : "a from-scratch server implementation."));
         } else if (family == Family.MODDED_BUKKIT) {
             String base = arclightLoader != null ? loaderLabel(arclightLoader)
+                    : legacyHybrid ? "Forge"
                     : loaderWrapped ? (wrappedNeo ? "NeoForge" : "Forge")
                     : forgeHybrid && neo - rootNeo < 4 && !fabricPing ? "Forge"
-                    : neo - rootNeo >= 4 ? "NeoForge" : "Fabric";
+                    : neo - rootNeo >= 4 ? "NeoForge" : loaderPing != null ? loaderLabel(loaderPing) : "Fabric";
             String named = hybridName(brandLower);
             boolean namedByPing = named == null && pingHybrid != null;
             if (namedByPing) named = pingHybrid;
+            boolean plainForge = named == null && "Forge".equals(base) && (brandLower.equals("forge") || brandLower.equals("fml,forge")) && proto <= PROTO_1_18_2;
+            boolean plainFabric = named == null && "Fabric".equals(base) && brandLower.equals("fabric") && "fabric".equalsIgnoreCase(loaderPing) && bukkitCmds && proto >= PROTO_26_1;
+            boolean silkard = arclightLoader == null && !arclightPack && listedHybrid == null && (silkardCmd || plainFabric);
             if (arclightLoader != null) software = "Arclight (" + arclightLoader + ")";
             else if (named != null) software = named;
-            else software = (loaderWrapped || forgeHybrid ? "" : "Arclight-style ") + base + " + Bukkit hybrid";
-            if (arclightPing) notes.name("Arclight is named from the server list version \"" + pingName + "\".", null, false);
+            else if (plainForge) software = "CatServer";
+            else if (silkard) software = "Silkard";
+            else software = base + " + Bukkit hybrid";
+            if (plainForge) {
+                notes.name("CatServer by elimination: it is the only known Forge + Bukkit server up to 1.18.2 that keeps Forge's own brand (Mohist, Magma and Arclight send their own).", null, false);
+            }
+            if (silkard && named == null) {
+                notes.name(silkardCmd ? "Silkard is named from its own command."
+                        : "Silkard by elimination: it is the only known Fabric + Bukkit server that keeps Fabric's own brand (Cardboard and Arclight send their own).", silkardCmd ? CFG_TAB_COMPLETE : null, false);
+            }
+            if (arclightPing) notes.name(listedHybrid != null ? "Arclight is named from the mod list in the server list answer." : "Arclight is named from the server list version \"" + pingName + "\".", null, false);
+            else if (arclightLoader == null && namedByPing && named.equals(listedHybrid)) notes.name(named + " is named from the mod list in the server list answer.", null, false);
             else if (arclightLoader == null && namedByPing) notes.name(named + " is named from the server list version \"" + pingName + "\".", hybridConfig(named), false);
             else if (arclightLoader != null) notes.named(null, arclightBrand);
             else if (named != null) notes.named(hybridConfig(named), true);
-            String how = loaderWrapped ? "Bukkit's command map wraps " + base + "'s own command (" + (wrappedNeo ? "minecraft:neoforge" : "minecraft:forge") + "), so " + base + " runs under a Bukkit layer."
+            String how = legacyHybrid ? "Forge's mod list and brand together with Bukkit's join order."
+                    : loaderWrapped ? "Bukkit's command map wraps " + base + "'s own command (" + (wrappedNeo ? "minecraft:neoforge" : "minecraft:forge") + "), so " + base + " runs under a Bukkit layer."
                     : forgeHybrid && "Forge".equals(base) ? "Forge (FML) signals together with Bukkit commands."
                     : arclightPack && !arclightBrand ? "Arclight's own data pack is offered in the configuration (brand not needed)."
                     : timedHybrid || arclightBrand ? base + " networking with Bukkit commands and Spigot-style timings."
+                    : loaderPing != null ? base + "'s name in CraftBukkit's version wording, together with Bukkit's behaviour."
+                    : fabricHybrid ? "Fabric API's networking together with Bukkit commands."
                     : null;
             if (how != null) notes.add(how);
         }
 
         if (done && configPhase && roots.isEmpty() && family != Family.CUSTOM && System.currentTimeMillis() - doneAt > 3000) {
             notes.tag("No commands were offered at all; Bukkit-based servers do this when spigot.yml commands.tab-complete is below 0, so the command-based signals are missing rather than negative.", CFG_TAB_COMPLETE);
+        }
+        if (family == Family.FORGE && brandLower.contains("cleanroom")) {
+            software = "Cleanroom (Forge)";
+            notes.name("Cleanroom is named from the brand \"" + backendBrand + "\".", null, true);
         }
         if (family == Family.UNKNOWN && knownName(backendBrand) != null) {
             software = knownName(backendBrand) + " (brand only)";
@@ -3929,7 +4564,26 @@ public final class ServerSoftware {
             notes.add("Only config-dependent signals name " + software + " (see the config tags), so the name is less certain than the structure.");
         }
 
-        return new Result(software, family, rawBrand == null ? null : strip(rawBrand, "server brand"), proxy, confidence, ev, notes.list, notes.nameOrigin, notes.nameConfig);
+        boolean anyProxy;
+        List<Evidence> before;
+        synchronized (JOIN) {
+            anyProxy = heldAnyProxy;
+            before = heldEvidence;
+        }
+        if (proxy == null && anyProxy) proxy = "a proxy";
+        ProxySigns.Info behind = ProxySigns.judge(proxy, translated());
+        proxy = behind.proxy();
+        for (ProxySigns.Sign sign : behind.signs()) ev.add(new Evidence(sign.signal(), signDetail(sign), Family.UNKNOWN, 0));
+        if (proxy != null && !behind.sure()) notes.add("There is probably " + ("a proxy".equals(proxy) ? proxy : proxy + " as a proxy") + " in front, " + behind.signs().size() + " signs point to it, see Connection.");
+        if (behind.kept()) {
+            notes.add("The proxy is known since " + behind.sinceLabel() + ", kept after the switch to " + behind.nowLabel() + ".");
+            for (Evidence e : before) {
+                String detail = e.detail().substring(BEFORE_SWITCH.length());
+                if (ev.stream().noneMatch(x -> detail.equals(x.detail()))) ev.add(e);
+            }
+        }
+
+        return new Result(software, family, rawBrand == null ? null : strip(rawBrand, "server brand"), proxy, confidence, ev, notes.list, notes.nameOrigin, notes.nameConfig, behind);
     }
 
     private static void resolveRain(long now) {
@@ -3987,7 +4641,7 @@ public final class ServerSoftware {
                     + " tabAdds=" + selfTabAdds + "/" + firstTabAddEntries + ":" + tabAddPattern + " mh=" + pairingWithMaxHealth + "/" + pairingWithoutMaxHealth + "/" + pairingWithScale
                     + " weather=" + joinWeather + " respawn=" + respawnRadiusFirst + "/" + respawnPositionFirst + " ownDataEarly=" + ownDataBeforeBorder
                     + " firstKa=" + (firstKeepAliveAt > 0 && loginAt > 0 ? firstKeepAliveAt - loginAt : 0) + " tracked=" + trackedMobs + "/" + Math.round(farthestTracked) + ":" + farthestTrackedType
-                    + " border=" + borderCount + " speed=" + speedExact + "/" + speedFloat + " setTime=" + setTimePackets
+                    + " border=" + borderCount + " speed=" + speedExact + "/" + speedFloat + " setTime=" + setTimePackets + " steps=" + clockSteps20 + "/" + clockSteps100 + " slotDebug=" + debugAfterSlot + " spawnHeads=" + spawnHeads.size()
                     + " shredOrder=" + advancementsAt + "/" + ownMetaAt + "/" + bordersAtCommands
                     + " misc=" + Math.round(farthestMisc) + ":" + farthestMiscType + " other=" + Math.round(farthestOther) + ":" + farthestOtherType
                     + " adv=" + advancementsSeen + " beOrder=" + beOrder
@@ -4027,6 +4681,51 @@ public final class ServerSoftware {
         };
     }
 
+    private static String suffixProxy(String brand, String pingName) {
+        Matcher m = FORK_SUFFIX.matcher(brand);
+        if (!m.matches()) return null;
+        String fork = m.group(2);
+        boolean ownRange = pingAgrees(pingName, fork) && VELOCITY_RANGE.matcher(pingName.substring(fork.length())).matches();
+        return SUFFIX_PROXIES.contains(fork) || ownRange ? fork : null;
+    }
+
+    private static String softwareSuffix(String brand) {
+        Matcher m = FORK_SUFFIX.matcher(brand);
+        if (!m.matches()) return null;
+        String before = m.group(1).trim();
+        boolean software = knownName(before) != null || PLAIN_BRANDS.contains(before.toLowerCase(Locale.ROOT)) || HYBRID_BRANDS.stream().anyMatch(h -> h.equalsIgnoreCase(before));
+        return software ? m.group(2) : null;
+    }
+
+    private static String chainProxy(String front, String pingName) {
+        String word = front.split("\\s+")[0];
+        for (String fork : BUNGEE_FAMILY) if (fork.equalsIgnoreCase(word)) return fork;
+        if (word.length() < 3) return null;
+        boolean ownRange = pingAgrees(pingName, word) && BUNGEE_RANGE.matcher(pingName.substring(word.length())).matches();
+        return ownRange || front.startsWith(word + " (") ? word : null;
+    }
+
+    private static boolean sameFront(String first, String chain) {
+        String front = chain.substring(0, chain.indexOf(" <- ")).trim();
+        return first.trim().equals(front) || first.startsWith(front + " (") || first.startsWith(front.split("\\s+")[0] + " (");
+    }
+
+    private static boolean vague(String proxy) {
+        return proxy == null || proxy.equals("a proxy");
+    }
+
+    private static boolean moreExact(String held, String proxy) {
+        if (vague(proxy)) return true;
+        if (proxy.equals("BungeeCord")) return bungeeFork(held) != null && !held.contains("BungeeCord");
+        return proxy.equals("Velocity") && (held.contains("Velocity-CTD") || held.contains("VeloFlame"));
+    }
+
+    private static String bungeeFork(String proxy) {
+        if (proxy == null) return null;
+        for (String fork : BUNGEE_FAMILY) if (proxy.contains(fork)) return fork;
+        return null;
+    }
+
     private static boolean pingAgrees(String pingName, String fork) {
         return pingName != null && pingName.toLowerCase(Locale.ROOT).startsWith(fork.toLowerCase(Locale.ROOT) + " ");
     }
@@ -4042,12 +4741,48 @@ public final class ServerSoftware {
         return false;
     }
 
+    private static String scratchBrand(String brandLower) {
+        return brandLower.contains("nanolimbo") ? "NanoLimbo"
+                : brandLower.contains("picolimbo") ? "PicoLimbo"
+                : brandLower.contains("minestom") ? "Minestom"
+                : brandLower.contains("quasar") ? "QuasarMC"
+                : brandLower.equals("limbo") ? "LOOHP Limbo"
+                : brandLower.equals("pumpkin") ? "Pumpkin"
+                : brandLower.equals("steel") ? "SteelMC"
+                : brandLower.startsWith("ferrumc") ? "FerrumC"
+                : brandLower.startsWith("limboapi (") ? "LimboAPI"
+                : brandLower.equals("minecraft high performance redstone") ? "MCHPRS"
+                : brandLower.equals("cuberite") ? "Cuberite"
+                : brandLower.equals("glowstone") ? "Glowstone"
+                : brandLower.equals("bareiron") ? "bareiron"
+                : brandLower.equals("obsidian") ? "Obsidian"
+                : brandLower.equals("flying-squid") ? "flying-squid"
+                : brandLower.equals("hyperion") ? "Hyperion"
+                : brandLower.equals("lazymc") ? "lazymc lobby"
+                : null;
+    }
+
+    private static boolean fromScratch(String brand) {
+        if (brand == null) return false;
+        int chain = brand.indexOf(" <- ");
+        String name = scratchBrand((chain < 0 ? brand : brand.substring(chain + 4)).replaceFirst(" \\([^()]*\\)$", "").trim().toLowerCase(Locale.ROOT));
+        return name != null && SCRATCH_SOFTWARE.contains(name);
+    }
+
     private static String knownName(String brand) {
         if (brand == null) return null;
         for (String fork : PAPER_FORKS) if (fork.equalsIgnoreCase(brand)) return fork;
+        if (brand.equalsIgnoreCase("PaperSpigot")) return "Paper";
+        if (brand.equalsIgnoreCase("LuminolLeaf")) return "Luminol";
         if (brand.equalsIgnoreCase("Spigot")) return "Spigot";
         if (brand.equalsIgnoreCase("CraftBukkit")) return "CraftBukkit";
         return null;
+    }
+
+    private static boolean unknownFork(String brand, String pingName) {
+        if (brand == null || brand.isBlank() || brand.length() > 24 || knownName(brand) != null || PLAIN_BRANDS.contains(brand.toLowerCase(Locale.ROOT))) return false;
+        return FORK_BRAND.matcher(brand).matches()
+                || (pingName != null && pingName.regionMatches(true, 0, brand, 0, brand.length()) && VERSION_AFTER.matcher(pingName.substring(brand.length())).matches());
     }
 
     private static boolean builtOn(String known, String fork) {
@@ -4064,6 +4799,13 @@ public final class ServerSoftware {
             case "Leaves" -> "leaves.yml settings.misc.server-mod-name (default \"Leaves\", shows it)";
             case "Canvas" -> "canvas-server.yml server-mod-name (default \"Canvas\", shows it)";
             case "FlameMC" -> "canvas-server.yml server-mod-name (default \"FlameMC\", shows it)";
+            case "Luminol", "Lophine" -> known + "'s config misc.server_mod_name.name (default \"" + known + "\", shows it) and vanilla_spoof (default false; true sends \"vanilla\")";
+            case "Kaiiju" -> "kaiiju.yml gameplay.server-mod-name (default \"Kaiiju\", shows it)";
+            case "Mint" -> "Mint's config misc.server_brand_name (default \"Mint\", shows it)";
+            case "Horizon", "MultiPaper" -> "purpur.yml settings.server-mod-name (default \"" + known + "\", shows it)";
+            case "WindSpigot" -> "windspigot.yml settings.brand-name (default \"WindSpigot\", shows it)";
+            case "NachoSpigot" -> "NachoSpigot's config settings.brand-name (default \"NachoSpigot\", shows it)";
+            case "Yatopia" -> "yatopia.yml brand-name (default \"Yatopia\", shows it)";
             default -> null;
         };
     }
@@ -4095,11 +4837,19 @@ public final class ServerSoftware {
             case "leaves" -> brandConfig("Leaves");
             case "canvas" -> brandConfig("Canvas");
             case "flamemc" -> brandConfig("FlameMC");
+            case "luminol" -> brandConfig("Luminol");
+            case "lophine" -> brandConfig("Lophine");
+            case "kaiiju" -> brandConfig("Kaiiju");
+            case "mint" -> brandConfig("Mint");
+            case "horizon" -> brandConfig("Horizon");
+            case "multipaper" -> brandConfig("MultiPaper");
+            case "windspigot" -> brandConfig("WindSpigot");
+            case "nachospigot" -> brandConfig("NachoSpigot");
             default -> null;
         };
     }
 
-    private static String name(Family family, String brand, List<Evidence> ev, Notes notes, boolean translated) {
+    private static String name(Family family, String brand, List<Evidence> ev, Notes notes, boolean translated, boolean newFork) {
         String known = knownName(brand);
         if (family != Family.UNKNOWN) notes.structural();
         switch (family) {
@@ -4109,6 +4859,10 @@ public final class ServerSoftware {
                     return known;
                 }
                 if (known != null) notes.add("Brand claims \"" + known + "\", but the structure is Paper-based (brand likely spoofed).");
+                else if (newFork) {
+                    notes.name("Hontun does not know the fork " + brand + ". The packets say Paper-based, the name is what the server calls itself.", null, true);
+                    return brand;
+                }
                 else if (brand != null && !brand.isBlank()) notes.add("Brand \"" + brand + "\" is not a fork Hontun can confirm, the packets say Paper-based.");
                 return "Paper-based";
             }
@@ -4123,6 +4877,9 @@ public final class ServerSoftware {
                         return known;
                     }
                     notes.add("Brand claims \"" + known + "\", but the structure is plain Bukkit/Spigot (brand likely spoofed).");
+                } else if (newFork) {
+                    notes.name("Hontun does not know the fork " + brand + ". The packets say Bukkit-based, the name is what the server calls itself.", null, true);
+                    return brand;
                 } else if (known == null && brand != null && !brand.isBlank()) {
                     notes.add("Custom brand \"" + brand + "\" on a Bukkit-based server.");
                 }

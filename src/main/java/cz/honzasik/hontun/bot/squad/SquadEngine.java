@@ -4,7 +4,6 @@ import com.mojang.logging.LogUtils;
 import cz.honzasik.hontun.bot.AuthAutomator;
 import cz.honzasik.hontun.bot.BotClient;
 import cz.honzasik.hontun.bot.BotDisconnect;
-import cz.honzasik.hontun.bot.BotNames;
 import cz.honzasik.hontun.bot.BotPasswords;
 import cz.honzasik.hontun.bot.BotPhase;
 import cz.honzasik.hontun.bot.BotSettings;
@@ -38,6 +37,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -64,7 +64,6 @@ final class SquadEngine {
     private static final Logger LOG = LogUtils.getLogger();
     private static final long RETRY_NS = TimeUnit.SECONDS.toNanos(6L);
     private static final int EVENT_CAP = 256;
-    private static final int CONSOLE_CAP = 200;
 
     private record Pending(int slot, int tries, long notBefore) {
     }
@@ -79,8 +78,6 @@ final class SquadEngine {
     private final ConcurrentLinkedQueue<Event> events = new ConcurrentLinkedQueue<>();
     private final AtomicInteger eventCount = new AtomicInteger();
     private final Map<String, SquadBot> byName = new HashMap<>();
-    private final ArrayDeque<Squad.Line> console = new ArrayDeque<>();
-    private final AtomicInteger consoleVersion = new AtomicInteger();
     private volatile boolean live;
     private boolean subscribed;
     private long lastJoinAt = System.nanoTime() - TimeUnit.MINUTES.toNanos(1L);
@@ -282,33 +279,7 @@ final class SquadEngine {
     }
 
     void log(Squad.Mark mark, int bot, String text) {
-        if (text == null) return;
-        String t = text.replace('\n', ' ').replace('\r', ' ').strip();
-        if (t.isEmpty()) return;
-        if (t.length() > 300) t = t.substring(0, 300) + "\u2026";
-        Squad.Line line = new Squad.Line(System.currentTimeMillis(), mark, bot, t);
-        synchronized (console) {
-            console.addLast(line);
-            while (console.size() > CONSOLE_CAP) console.removeFirst();
-        }
-        consoleVersion.incrementAndGet();
-    }
-
-    List<Squad.Line> console() {
-        synchronized (console) {
-            return new ArrayList<>(console);
-        }
-    }
-
-    int consoleVersion() {
-        return consoleVersion.get();
-    }
-
-    void clearConsole() {
-        synchronized (console) {
-            console.clear();
-        }
-        consoleVersion.incrementAndGet();
+        SquadLog.INSTANCE.add(mark, bot, text);
     }
 
     String target() {
@@ -361,6 +332,52 @@ final class SquadEngine {
             out.add(new Squad.View(sb.id, sb.name, sb.bot.address(), sb.status, ready, sb.afk, !sb.leaving && busy(sb, now) == null));
         }
         return out;
+    }
+
+    Squad.Card card(int id) {
+        SquadBot sb = find(id);
+        return sb == null ? null : card(sb);
+    }
+
+    List<Squad.Card> cards() {
+        List<Squad.Card> out = new ArrayList<>(members.size());
+        for (SquadBot sb : members) if (!sb.leaving) out.add(card(sb));
+        return out;
+    }
+
+    private Squad.Card card(SquadBot sb) {
+        List<ItemStack> bar = new ArrayList<>(9);
+        for (int i = 0; i < 9; i++) bar.add(sb.slotItem(i));
+        boolean ready = sb.announced && sb.bot.phase() == BotPhase.PLAY;
+        return new Squad.Card(sb.id, sb.name, sb.status, ready, sb.dead, sb.dead ? 0.0f : sb.health, sb.maxHealth, sb.food, world(sb.dimension), away(sb), bar, sb.held);
+    }
+
+    private double away(SquadBot sb) {
+        LocalPlayer me = Minecraft.getInstance().player;
+        if (me == null) return -1.0;
+        if (sb.entity != null) return Math.sqrt(sb.entity.distanceToSqr(me));
+        if (!sb.pilot.ready || !frame.sameWorld(sb)) return -1.0;
+        Body b = sb.pilot.body;
+        return Math.sqrt(me.distanceToSqr(b.x, b.y, b.z));
+    }
+
+    private static String world(String dimension) {
+        if (dimension == null) return "";
+        return switch (dimension) {
+            case "minecraft:overworld" -> "Overworld";
+            case "minecraft:the_nether" -> "Nether";
+            case "minecraft:the_end" -> "The End";
+            default -> {
+                String s = dimension.substring(dimension.indexOf(':') + 1);
+                yield s.length() > 40 ? s.substring(0, 40) : s;
+            }
+        };
+    }
+
+    int aimedId() {
+        if (members.isEmpty()) return 0;
+        SquadBot sb = aimed();
+        return sb == null ? 0 : sb.id;
     }
 
     int nearest(int afk) {
@@ -417,6 +434,7 @@ final class SquadEngine {
     }
 
     private void stop() {
+        SquadLog.INSTANCE.tick(members, System.currentTimeMillis(), true);
         if (live) log(Squad.Mark.NOTE, 0, "No bots left on the server");
         live = false;
         events.clear();
@@ -432,6 +450,7 @@ final class SquadEngine {
         f.leader = null;
         f.level = null;
         f.me = null;
+        f.paths.forget();
         hostileId = -1;
         lastLeader = null;
         dimKey = null;
@@ -479,6 +498,8 @@ final class SquadEngine {
             push(new Event(2, d.entityId(), d.sourceCauseId(), d.sourceDirectId(), null, null));
         } else if (p instanceof ClientboundBlockDestructionPacket d) {
             push(new Event(3, d.getId(), d.getProgress(), 0, d.getPos(), null));
+        } else {
+            SquadLog.INSTANCE.mine(p);
         }
     }
 
@@ -508,17 +529,22 @@ final class SquadEngine {
         f.level = mc.level;
         f.me = mc.player;
         joins();
+        SquadLog.INSTANCE.tick(members, System.currentTimeMillis(), false);
         if (members.isEmpty()) {
             if (queue.isEmpty()) stop();
             return;
         }
         BotSettings s = BotSettings.get();
+        f.legacy = s.pvp.get() == BotSettings.PvpMode.LEGACY;
+        f.plans = 2;
+        f.paths.fresh();
         world(f);
         leader(f, s);
         drain(f, s);
         targets(f);
         int n = 0;
         for (SquadBot sb : members) if (!sb.afk && !sb.leaving) n++;
+        f.bots = n;
         f.layout(n, s.space.get());
         long now = System.currentTimeMillis();
         int index = 0;
@@ -527,6 +553,7 @@ final class SquadEngine {
             for (int i = 0; i < members.size(); i++) {
                 SquadBot sb = members.get(i);
                 if (sb.bot.closed()) {
+                    SquadLog.INSTANCE.tick(members, now, true);
                     members.remove(i--);
                     gone(sb);
                     version++;
@@ -567,7 +594,7 @@ final class SquadEngine {
         BotClient bot;
         try {
             String name = BotPasswords.get().squadName(addr, p.slot());
-            bot = new BotClient(BotSettings.get().options(addr).offline(name).manualTicks(true).lean(true).viewDistance(2).brand("quilt").build());
+            bot = new BotClient(BotSettings.get().options(addr).offline(name).manualTicks(true).lean(true).viewDistance(2).brand("quilt").bindSharedRegistries(false).build());
         } catch (Throwable t) {
             queue.clear();
             String why = t.getMessage() == null ? t.toString() : t.getMessage();
@@ -902,6 +929,10 @@ final class SquadEngine {
         BlockPos mine;
         Tools.Kind mineKind = Tools.Kind.NONE;
         double slotX, slotZ;
+        boolean legacy;
+        int plans;
+        int bots;
+        final Paths paths = new Paths();
         private int rows;
         private final double[] rowRadius = new double[48];
         private final double[] rowStep = new double[48];

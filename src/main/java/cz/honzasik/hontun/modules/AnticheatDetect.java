@@ -1,10 +1,13 @@
 package cz.honzasik.hontun.modules;
 
+
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
 import cz.honzasik.hontun.Hontun;
 import cz.honzasik.hontun.commands.AnticheatProbe;
 import cz.honzasik.hontun.utils.Oversize;
+import cz.honzasik.hontun.utils.PluginClues;
+import cz.honzasik.hontun.utils.PluginNames;
 import cz.honzasik.hontun.utils.ScanTarget;
 import meteordevelopment.meteorclient.events.game.GameJoinedEvent;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
@@ -23,6 +26,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.configuration.ClientboundFinishConfigurationPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
@@ -37,6 +41,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -50,21 +55,32 @@ public class AnticheatDetect extends Module {
 
     private static final int GUESS_PINGS = 5;
     private static final int MAX_PINGS = 8;
+    private static final int MAX_KEEP_ALIVES = 5;
+    private static final int REUSED_KEEP_ALIVES = 2;
+    private static final int MODEL_PINGS = 3;
+    private static final String MODEL = "ModelEngine";
     private static final int MAX_SETBACKS = 64;
     private static final int MAX_CHANNEL_HITS = 256;
     public static final String OVERSIZE_CHANNELS = "anticheat channel not counted (over " + MAX_CHANNEL_HITS + ")";
     private static final int INTAVE_MASK = 0xF5550000;
     private static final int KRATOS_MASK = 0x4B520000;
     private static final int VULCAN_COUNTER = -32347;
+    private static final int VULCAN_NEW_COUNTER = -32757;
+    private static final int VERUS_FIRST = 200;
     private static final int KARHU_TRANSACTION = -32767;
-    private static final int PLEDGE_START = -3000;
+    private static final int PLEDGE_START = -2995;
+    private static final int PLEDGE_JOIN = -3999;
+    private static final int PLEDGE_LAST = -20000;
+    private static final int POLAR_FIRST = -100;
+    private static final int POLAR_LAST = -999;
     private static final int SPARTAN_FIRST = -1939;
     private static final int SPARTAN_LAST = -1945;
     private static final long JOIN_WINDOW_MS = 15000L;
     private static final long CONFIRM_WINDOW_MS = 5000L;
     private static final long COMPANION_NS = 50_000_000L;
     private static final Set<Relative> ROTATION_ONLY = Set.of(Relative.Y_ROT, Relative.X_ROT);
-    private static final Set<String> OWN_PINGS = Set.of("CultAC", "Kauri", "TotemGuard", "RealAC");
+    private static final Set<String> ADDITIONS = Set.of("AntiCheatAddition");
+    private static final Set<String> OWN_PINGS = Set.of("CultAC", "Kauri", "TotemGuard", "RealAC", "Grizzly", "Watchdog");
 
     private static final Map<String, String> NAMES = Map.ofEntries(
         Map.entry("grimac", "Grim"),
@@ -84,9 +100,12 @@ public class AnticheatDetect extends Module {
         Map.entry("kauri", "Kauri"),
         Map.entry("themis", "Themis"),
         Map.entry("horizon", "Horizon"),
+        Map.entry("aac", "AAC"),
+        Map.entry("aac5", "AAC"),
         Map.entry("witherac", "WitherAC"),
         Map.entry("godseye", "GodsEye"),
         Map.entry("anticheatreloaded", "AntiCheatReloaded"),
+        Map.entry("anticheataddition", "AntiCheatAddition"),
         Map.entry("abc", "ABC"),
         Map.entry("lightanticheat", "LightAntiCheat"),
         Map.entry("guardianac", "GuardianAC"),
@@ -101,13 +120,12 @@ public class AnticheatDetect extends Module {
 
     private static final Map<String, Set<String>> FINGERPRINTS = Map.ofEntries(
         Map.entry("Grim", Set.of("Grim")),
-        Map.entry("Vulcan", Set.of("Vulcan", "Old Vulcan")),
+        Map.entry("Vulcan", Set.of("Vulcan")),
         Map.entry("Polar", Set.of("Polar")),
         Map.entry("Intave", Set.of("Intave")),
         Map.entry("Matrix", Set.of("Matrix")),
         Map.entry("Karhu", Set.of("Karhu")),
         Map.entry("Verus", Set.of("Verus")),
-        Map.entry("Grizzly", Set.of("Grizzly")),
         Map.entry("FairPlay", Set.of("Grim", "FairPlay")),
         Map.entry("Spartan", Set.of("Spartan")),
         Map.entry("Kratos", Set.of("Kratos")));
@@ -131,7 +149,7 @@ public class AnticheatDetect extends Module {
     private boolean waiting;
 
     public AnticheatDetect() {
-        super(Hontun.CATEGORY, "Anticheat Detect", "Passively detects the server's anticheat from plugins, commands, plugin channels, the first ping IDs after joining and setbacks.");
+        super(Hontun.CATEGORY, "Anticheat Detect", "Guesses which anticheat the server runs. Sends nothing.");
     }
 
     @Override
@@ -193,7 +211,10 @@ public class AnticheatDetect extends Module {
         if (name == null || name.isEmpty()) return null;
         int c = name.indexOf(':');
         String ns = c >= 0 ? name.substring(0, c) : name;
-        return NAMES.get(ns.toLowerCase(Locale.ROOT));
+        String known = NAMES.get(ns.toLowerCase(Locale.ROOT));
+        if (known != null || c < 0) return known;
+        List<String> owners = PluginNames.channel(name);
+        return owners.size() == 1 ? NAMES.get(owners.getFirst().toLowerCase(Locale.ROOT)) : null;
     }
 
     private static Set<String> anticheatsOf(Set<String> names) {
@@ -216,86 +237,80 @@ public class AnticheatDetect extends Module {
         return String.join(", ", parts.subList(0, parts.size() - 1)) + " and " + parts.get(parts.size() - 1);
     }
 
-    static String guess(List<Integer> ids, String address) {
+    static String guess(List<Integer> ids) {
         if (ids.size() < GUESS_PINGS) return null;
         int[] t = new int[GUESS_PINGS];
         for (int i = 0; i < GUESS_PINGS; i++) t[i] = ids.get(i);
-        int[] d = new int[GUESS_PINGS - 1];
-        for (int i = 0; i < d.length; i++) d[i] = t[i + 1] - t[i];
-        int f = t[0];
+        int first = t[0];
+        int next = t[1];
 
-        if (address != null && address.toLowerCase(Locale.ROOT).endsWith("hypixel.net")) return "Watchdog";
-        if (kratosRange(t)) return "Kratos";
+        if (masked(t, KRATOS_MASK) == GUESS_PINGS) return "Kratos";
+        if ((first & 0xFFFF0000) == INTAVE_MASK && masked(t, INTAVE_MASK) >= GUESS_PINGS - 1) return "Intave";
+        if (spartanCycle(ids, GUESS_PINGS)) return "Spartan";
+        if (pledge(t)) return "Karhu";
 
-        boolean same = true;
-        for (int x : d) {
-            if (x != d[0]) {
-                same = false;
-                break;
-            }
+        if (counts(t, 0, -1)) {
+            if (first == -1) return "FairPlay";
+            if (within(first, -5, 0)) return "Grim";
+            if (within(first, PLEDGE_JOIN, PLEDGE_START)) return "Karhu";
+            return within(first, POLAR_LAST, POLAR_FIRST) ? "Polar" : null;
         }
-        if (same) {
-            if (d[0] == 1) {
-                if (f >= -23772 && f <= -23762) return "Vulcan";
-                if ((f >= 95 && f <= 105) || (f >= -20005 && f <= -19995)) return "Matrix";
-                if (f >= -32773 && f <= -32762) return "Grizzly";
-                return "Verus";
-            }
-            if (d[0] == -1) {
-                if (f >= -8287 && f <= -8280) return "Errata";
-                if (f < -3000) return "Intave";
-                if (f >= -5 && f <= 0) return "Grim";
-                if (f >= -3000 && f <= -2995) return "Karhu";
-                return "Polar";
-            }
-            return null;
+        if (counts(t, 0, 1)) {
+            if (first == VULCAN_COUNTER || first == VULCAN_NEW_COUNTER || within(first, -23772, -23762)) return "Vulcan";
+            if (within(first, 95, 105) || within(first, -20005, -19995)) return "Matrix";
+            return within(first, VERUS_FIRST, Short.MAX_VALUE) ? "Verus" : null;
         }
-        if (t[0] == t[1] && t[3] - t[2] == 1 && t[4] - t[3] == 1) return "Verus";
-        if (d[0] >= 100 && d[1] == -1 && d[2] == -1 && d[3] == -1) return "Polar";
-        if (f < -3000 && (t[0] == 0 || t[1] == 0 || t[2] == 0 || t[3] == 0 || t[4] == 0)) return "Intave";
-        if (t[0] == -30767 && t[1] == -30766 && t[2] == -25767 && t[4] - t[3] == 1) return "Old Vulcan";
-        return "Unknown";
+        if (counts(t, 1, 1)) {
+            if (first == 0 && next == Short.MIN_VALUE) return "Intave";
+            if (next == VULCAN_COUNTER || within(next, Short.MIN_VALUE + 1, -32700)) return "Vulcan";
+        }
+        if (counts(t, 1, -1) && next - first >= 100 && within(next, POLAR_LAST, POLAR_FIRST)) return "Polar";
+        if (first == next && counts(t, 2, 1) && within(t[2], VERUS_FIRST, Short.MAX_VALUE)) return "Verus";
+        if (scattered(ids, GUESS_PINGS)) return "Matrix";
+        return steady(ids) ? null : "Unknown";
     }
 
-    static String refine(List<Integer> ids, String guess) {
-        if (guess == null || ids.size() < GUESS_PINGS) return guess;
-        int[] t = new int[GUESS_PINGS];
-        for (int i = 0; i < GUESS_PINGS; i++) t[i] = ids.get(i);
-        switch (guess) {
-            case "Grim" -> {
-                if (t[0] == -1) return "FairPlay";
-            }
-            case "Verus" -> {
-                if (t[0] == VULCAN_COUNTER) return "Vulcan";
-            }
-            case "Polar" -> {
-                if (pledge(t)) return "Karhu";
-                if (spartanCycle(ids, ids.size())) return "Spartan";
-            }
-            case "Unknown" -> {
-                if (spartanCycle(ids, ids.size())) return "Spartan";
-                if (intaveRange(t)) return "Intave";
-                if (t[0] >= -11500 && t[0] <= -11001 && t[1] == VULCAN_COUNTER && t[2] - t[1] == 1 && t[3] - t[2] == 1 && t[4] - t[3] == 1) return "Vulcan";
-                if (pledge(t)) return "Karhu";
-            }
-            default -> {
-            }
-        }
-        return guess;
+    private static boolean within(long id, int low, int high) {
+        return id >= low && id <= high;
     }
 
-    private static boolean intaveRange(int[] ids) {
-        for (int id : ids) {
-            if ((id & 0xFFFF0000) != INTAVE_MASK) return false;
+    private static boolean counts(int[] ids, int from, int step) {
+        for (int i = from + 1; i < ids.length; i++) {
+            if (ids[i] - ids[i - 1] != step) return false;
         }
         return true;
     }
 
-    private static boolean kratosRange(int[] ids) {
+    private static int masked(int[] ids, int mask) {
+        int hits = 0;
         for (int id : ids) {
-            if ((id & 0xFFFF0000) != KRATOS_MASK) return false;
+            if ((id & 0xFFFF0000) == mask) hits++;
+        }
+        return hits;
+    }
+
+    private static boolean scattered(List<Integer> ids, int count) {
+        Set<Integer> steps = new HashSet<>();
+        for (int i = 0; i < count; i++) {
+            int id = ids.get(i);
+            if (!within(id, Short.MIN_VALUE, -1) || (i > 0 && !steps.add(id - ids.get(i - 1)))) return false;
+            for (int k = 0; k < i; k++) {
+                if (Math.abs(id - ids.get(k)) <= 1) return false;
+            }
         }
         return true;
+    }
+
+    private static List<Integer> reused(List<Long> keepAlives) {
+        List<Integer> out = new ArrayList<>();
+        for (long id : keepAlives) {
+            if (within(id, Short.MIN_VALUE, -1)) out.add((int) id);
+        }
+        return out.size() < REUSED_KEEP_ALIVES ? List.of() : out;
+    }
+
+    private static Set<String> byAddress(String address) {
+        return address != null && ("." + address.toLowerCase(Locale.ROOT)).endsWith(".hypixel.net") ? Set.of("Watchdog") : Set.of();
     }
 
     private static boolean spartanCycle(List<Integer> ids, int count) {
@@ -318,11 +333,52 @@ public class AnticheatDetect extends Module {
             if (id == KARHU_TRANSACTION) transactions++;
             else rest.add(id);
         }
-        if (transactions != 1 || rest.get(0) > PLEDGE_START) return false;
+        if (transactions != 1 || !within(rest.get(0), PLEDGE_LAST, PLEDGE_START)) return false;
         for (int i = 1; i < rest.size(); i++) {
             if (rest.get(i) - rest.get(i - 1) != -1) return false;
         }
         return true;
+    }
+
+    private static boolean pledgeNext(List<Integer> ids, int i) {
+        if (ids.get(i) == KARHU_TRANSACTION) return true;
+        int before = ids.get(i - 1) == KARHU_TRANSACTION ? ids.get(i - 2) : ids.get(i - 1);
+        return ids.get(i) - before == -1;
+    }
+
+    private static boolean steady(List<Integer> ids) {
+        for (int i = 2; i < Math.min(GUESS_PINGS, ids.size()); i++) {
+            if (ids.get(i) - ids.get(i - 1) != ids.get(1) - ids.get(0)) return false;
+        }
+        return true;
+    }
+
+    private static List<Integer> without(List<Integer> ids, int index) {
+        List<Integer> out = new ArrayList<>(ids);
+        out.remove(index);
+        return out;
+    }
+
+    private static Reading reading(List<Integer> ids, boolean dropped) {
+        List<Integer> first = List.copyOf(ids.subList(0, Math.min(MAX_PINGS, ids.size())));
+        return new Reading(first, guess(first), dropped);
+    }
+
+    private static Reading read(List<Ping> pings, boolean model) {
+        List<Integer> ids = new ArrayList<>();
+        List<Integer> zeros = new ArrayList<>();
+        for (Ping p : pings) {
+            if (model && p.model() && p.id() != 0) continue;
+            if (p.id() == 0) zeros.add(ids.size());
+            ids.add(p.id());
+        }
+        Reading plain = reading(ids, false);
+        if (zeros.isEmpty() || !model && steady(ids)) return plain;
+        for (int zero : zeros) {
+            Reading rest = reading(without(ids, zero), true);
+            if (rest.known() && (model || !rest.guess().equals(plain.guess()))) return rest;
+        }
+        return model ? reading(without(ids, zeros.getFirst()), true) : plain;
     }
 
     private static String step(long x) {
@@ -330,9 +386,17 @@ public class AnticheatDetect extends Module {
     }
 
     public record Verdict(String name, String confidence, String source, String reason, boolean done, long deadline,
-                          List<Integer> pings, String guess, String check, String conflict,
+                          List<Integer> pings, String skipped, String guess, String check, String conflict,
                           List<String> plugins, List<String> commands, List<String> channels,
-                          String setbacks, int teleports, Verdict also) {}
+                          List<Integer> keepAlives, String setbacks, int teleports, Verdict also) {}
+
+    private record Ping(int id, boolean model) {}
+
+    private record Reading(List<Integer> ids, String guess, boolean dropped) {
+        private boolean known() {
+            return guess != null && !guess.equals("Unknown");
+        }
+    }
 
     private static final class Setback {
         private final long at;
@@ -364,7 +428,8 @@ public class AnticheatDetect extends Module {
 
     public static final class Collector {
         private final Object lock = new Object();
-        private final List<Integer> pings = new ArrayList<>();
+        private final List<Ping> pings = new ArrayList<>();
+        private final List<Long> keepAlives = new ArrayList<>();
         private final Set<String> channelHits = new TreeSet<>();
         private int channelSkipped;
         private final Set<String> pluginHits = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -378,6 +443,9 @@ public class AnticheatDetect extends Module {
         private boolean treeReady;
         private boolean reported;
         private boolean pinged;
+        private boolean keptAlive;
+        private int ownPings;
+        private int modelPings;
         private int lastPing;
         private int selfId = Integer.MIN_VALUE;
         private int teleports;
@@ -398,6 +466,14 @@ public class AnticheatDetect extends Module {
         public void observe(Packet<?> packet) {
             if (packet instanceof ClientboundPingPacket ping) {
                 onPing(ping.getId());
+            } else if (packet instanceof ClientboundKeepAlivePacket keepAlive) {
+                synchronized (lock) {
+                    keptAlive = true;
+                    if (inPlay && keepAlives.size() < MAX_KEEP_ALIVES) {
+                        keepAlives.add(keepAlive.getId());
+                        if (within(keepAlive.getId(), Short.MIN_VALUE, -1)) changes++;
+                    }
+                }
             } else if (packet instanceof ClientboundPlayerPositionPacket position) {
                 onTeleport(position);
             } else if (packet instanceof ClientboundSetEntityMotionPacket motion) {
@@ -516,10 +592,8 @@ public class AnticheatDetect extends Module {
 
         private void start() {
             reported = false;
-            pings.clear();
+            clearPings();
             clearSetbacks();
-            lastPingAt = 0;
-            pinged = false;
             loginAt = System.currentTimeMillis();
             inPlay = true;
             changes++;
@@ -527,7 +601,7 @@ public class AnticheatDetect extends Module {
 
         private void clear() {
             reported = false;
-            pings.clear();
+            clearPings();
             channelHits.clear();
             channelSkipped = 0;
             pluginHits.clear();
@@ -538,9 +612,17 @@ public class AnticheatDetect extends Module {
             configured = false;
             relogin = false;
             tree = null;
-            pinged = false;
-            lastPingAt = 0;
             changes++;
+        }
+
+        private void clearPings() {
+            pings.clear();
+            keepAlives.clear();
+            pinged = false;
+            keptAlive = true;
+            ownPings = 0;
+            modelPings = 0;
+            lastPingAt = 0;
         }
 
         private void clearSetbacks() {
@@ -610,15 +692,25 @@ public class AnticheatDetect extends Module {
                 if (((raw >>> 16) & 0xFF) != 0) return;
                 id = (short) raw;
             }
+            boolean recognised = false;
             synchronized (lock) {
                 if (!inPlay || (via && id == 0 && !pings.isEmpty())) return;
-                pinged = true;
-                lastPing = id;
-                if (pings.size() >= MAX_PINGS) return;
-                pings.add(id);
-                lastPingAt = System.currentTimeMillis();
+                boolean model = !via && id == modelPings && (keptAlive || modelPings >= MODEL_PINGS);
+                if (model) {
+                    keptAlive = false;
+                    recognised = ++modelPings == MODEL_PINGS;
+                    if (modelPings > MAX_PINGS) return;
+                } else {
+                    pinged = true;
+                    lastPing = id;
+                    if (ownPings > MAX_PINGS) return;
+                    ownPings++;
+                    lastPingAt = System.currentTimeMillis();
+                }
+                pings.add(new Ping(id, model));
                 changes++;
             }
+            if (recognised) PluginClues.add(MODEL, PluginClues.Source.PING, "pings numbered from 0, one after each keep-alive", false);
         }
 
         private void onTeleport(ClientboundPlayerPositionPacket p) {
@@ -659,9 +751,17 @@ public class AnticheatDetect extends Module {
             pending = null;
         }
 
+        public long since() {
+            synchronized (lock) {
+                return loginAt;
+            }
+        }
+
         public Verdict evaluate(String address) {
             if (Minecraft.getInstance().isSameThread()) scanCommands();
-            List<Integer> ids;
+            List<Ping> stored;
+            List<Integer> reused;
+            int model;
             Set<String> plugins;
             Set<String> commands;
             Set<String> channels;
@@ -672,7 +772,9 @@ public class AnticheatDetect extends Module {
             long deadline;
             synchronized (lock) {
                 settle(System.nanoTime(), false);
-                ids = List.copyOf(pings);
+                stored = List.copyOf(pings);
+                reused = reused(keepAlives);
+                model = modelPings >= MODEL_PINGS ? modelPings : 0;
                 plugins = new TreeSet<>(pluginHits);
                 commands = new TreeSet<>(commandHits);
                 channels = new TreeSet<>(channelHits);
@@ -709,10 +811,14 @@ public class AnticheatDetect extends Module {
             if (strange > 0) parts.add("unknown " + strange);
             String sbText = parts.isEmpty() ? null : String.join(", ", parts);
 
-            String guess = refine(ids, guess(ids, address));
+            Reading read = read(stored, model > 0);
+            List<Integer> ids = read.ids();
+            String guess = read.guess();
             boolean masked = "Intave".equals(guess) && ids.size() >= GUESS_PINGS && (ids.get(0) & 0xFFFF0000) == INTAVE_MASK;
             boolean kmask = "Kratos".equals(guess) && ids.size() >= GUESS_PINGS && (ids.get(0) & 0xFFFF0000) == KRATOS_MASK;
             boolean cycle = "Spartan".equals(guess);
+            boolean pledged = "Karhu".equals(guess);
+            boolean random = "Matrix".equals(guess) && !steady(ids);
             boolean broke = false;
             int brokeAt = -1;
             if (ids.size() > GUESS_PINGS) {
@@ -721,6 +827,8 @@ public class AnticheatDetect extends Module {
                     boolean off = masked ? (ids.get(i) & 0xFFFF0000) != INTAVE_MASK
                         : kmask ? (ids.get(i) & 0xFFFF0000) != KRATOS_MASK
                         : cycle ? !spartanCycle(ids.subList(i - 1, i + 1), 2)
+                        : random ? !scattered(ids, i + 1)
+                        : pledged ? !pledgeNext(ids, i)
                         : ids.get(i) - ids.get(i - 1) != last;
                     if (off) {
                         broke = true;
@@ -735,7 +843,7 @@ public class AnticheatDetect extends Module {
             if (ids.size() < GUESS_PINGS) {
                 check = "needs " + GUESS_PINGS + " pings";
             } else if (guess == null) {
-                check = "the step " + step((long) ids.get(1) - ids.get(0)) + " matches no fingerprint";
+                check = "the step " + step((long) ids.get(1) - ids.get(0)) + " from " + ids.get(0) + " matches no fingerprint";
             } else if (guess.equals("Unknown")) {
                 check = "the IDs follow no known pattern";
             } else if (cycle) {
@@ -750,36 +858,57 @@ public class AnticheatDetect extends Module {
                 if (broke) check = "ping " + brokeAt + " is outside Kratos's 0x4B52 ID range";
                 else if (confirmed) check = "pings 6-8 stay in Kratos's 0x4B52 ID range";
                 else check = "waiting for pings 6-8 to stay in Kratos's 0x4B52 ID range";
+            } else if (random) {
+                if (broke) check = "ping " + brokeAt + " is not a random negative ID";
+                else if (confirmed) check = "pings 6-8 are random negative IDs too";
+                else check = "waiting for pings 6-8 to be random negative IDs too";
             } else {
-                String lastStep = step((long) ids.get(GUESS_PINGS - 1) - ids.get(GUESS_PINGS - 2));
+                String lastStep = pledged ? "-1" : step((long) ids.get(GUESS_PINGS - 1) - ids.get(GUESS_PINGS - 2));
                 if (broke) check = "ping " + brokeAt + " breaks the " + lastStep + " step";
                 else if (confirmed) check = "pings 6-8 continue the " + lastStep + " step";
                 else check = "waiting for pings 6-8 to continue the " + lastStep + " step";
             }
 
+            String kept = reused.isEmpty() ? null : spartanCycle(reused, reused.size()) ? "Spartan" : "Polar";
+            String packets = kept == null ? "pings" : kept.equals(guess) ? "pings, keep-alives" : "keep-alives";
+            String conflict = null;
+            if (kept != null) {
+                if (!kept.equals(guess)) {
+                    if (guess != null && !guess.equals("Unknown")) conflict = "pings say " + guess + "; keep-alives say " + kept + " (trusting keep-alives)";
+                    check = "the keep-alives use " + kept + "'s ping IDs";
+                    guess = kept;
+                }
+                broke = false;
+                confirmed = true;
+            }
+            boolean modelOnly = model > 0 && ids.isEmpty() && kept == null;
+            List<Integer> shownIds = modelOnly ? stored.stream().filter(Ping::model).map(Ping::id).toList() : ids;
+            String shownGuess = modelOnly ? MODEL : guess;
+            String skipped = modelOnly ? null : model > 0 ? model + " pings of " + MODEL + " ignored" : read.dropped() ? "1 other ping ignored" : null;
+            if (modelOnly) check = "one ping after each keep-alive";
+
             String name = null;
             String confidence = null;
             String source = null;
             String reason = null;
-            String conflict = null;
             boolean done = false;
-            String pingConfidence = broke ? "uncertain" : confirmed ? "medium confidence" : "guess";
+            String pingConfidence = broke ? "uncertain" : confirmed && !(random && kept == null) ? "medium confidence" : "guess";
             if (guess != null && !guess.equals("Unknown")) {
                 if (sbName == null) {
                     name = guess;
                     confidence = pingConfidence;
-                    source = "pings";
+                    source = packets;
                     done = ready && (broke || confirmed);
                 } else if (FINGERPRINTS.getOrDefault(sbName, Set.of(sbName)).contains(guess)) {
                     name = sbName;
                     confidence = broke ? "uncertain" : "medium confidence";
-                    source = "pings, setbacks";
+                    source = packets + ", setbacks";
                     done = ready;
                 } else {
                     name = guess + " or " + sbName;
                     confidence = "uncertain";
-                    source = "pings, setbacks";
-                    conflict = "pings say " + guess + "; setbacks say " + sbName;
+                    source = packets + ", setbacks";
+                    conflict = joinAnd(List.of(packets.split(", "))) + " say " + guess + "; setbacks say " + sbName;
                     done = ready;
                 }
             } else if (sbName != null) {
@@ -802,25 +931,36 @@ public class AnticheatDetect extends Module {
                 reason = "the ping pattern matches no known anticheat";
                 done = ready;
             } else {
-                reason = ids.isEmpty()
-                    ? "no anticheat plugins, commands, channels or pings found"
+                reason = modelOnly ? "the pings come from " + MODEL + ", not from an anticheat"
+                    : ids.isEmpty() ? "no anticheat plugins, commands, channels or pings found"
                     : "only " + ids.size() + " of the " + GUESS_PINGS + " needed pings arrived";
             }
-            Verdict passive = new Verdict(name, confidence, source, reason, done, deadline, ids, guess, check, conflict,
-                pluginList, commandList, channelList, sbText, plain, null);
 
             Set<String> fromPlugins = anticheatsOf(plugins);
             Set<String> fromCommands = anticheatsOf(commands);
             Set<String> fromChannels = anticheatsOf(channels);
+            Set<String> fromAddress = byAddress(address);
+            Set<String> rivals = new TreeSet<>(fromChannels);
+            rivals.removeAll(ADDITIONS);
+            if (rivals.size() > 1 && name != null && !name.equals("Unknown")) {
+                if (conflict == null) conflict = "channels say " + joinAnd(List.copyOf(rivals)) + " at once, so they do not count";
+                fromChannels.removeAll(rivals);
+                rivals.clear();
+            }
+            Verdict passive = new Verdict(name, confidence, source, reason, done, deadline, shownIds, skipped, shownGuess, check, conflict,
+                pluginList, commandList, channelList, reused, sbText, plain, null);
+
             Set<String> certain = new TreeSet<>(fromPlugins);
             certain.addAll(fromCommands);
             certain.addAll(fromChannels);
+            certain.addAll(fromAddress);
             if (certain.isEmpty()) return passive;
 
             List<String> sources = new ArrayList<>();
             if (!fromPlugins.isEmpty()) sources.add("plugins");
             if (!fromCommands.isEmpty()) sources.add("commands");
             if (!fromChannels.isEmpty()) sources.add("channels");
+            if (!fromAddress.isEmpty()) sources.add("address");
             boolean packetLevel = false;
             for (String ac : certain) {
                 if (FINGERPRINTS.containsKey(ac) || OWN_PINGS.contains(ac)) packetLevel = true;
@@ -837,17 +977,18 @@ public class AnticheatDetect extends Module {
                 if (guess != null && !guess.equals("Unknown")) {
                     Set<String> accepted = new LinkedHashSet<>();
                     for (String ac : certain) accepted.addAll(FINGERPRINTS.getOrDefault(ac, Set.of()));
-                    if (!accepted.contains(guess)) disagree.add("pings say " + guess);
+                    if (!accepted.contains(guess)) disagree.add(joinAnd(List.of(packets.split(", "))) + " say " + guess);
                 }
                 if (sbName != null && !certain.contains(sbName)) disagree.add("setbacks say " + sbName);
                 if (!disagree.isEmpty()) {
-                    certainConflict = joinAnd(sources) + " say " + String.join(", ", certain) + "; " + String.join("; ", disagree)
+                    certainConflict = joinAnd(sources) + (sources.equals(List.of("address")) ? " says " : " say ") + String.join(", ", certain) + "; " + String.join("; ", disagree)
                         + " (trusting " + joinAnd(sources) + ")";
                 }
             }
-            boolean certainDone = packetLevel || ids.isEmpty() || done;
+            boolean split = rivals.size() > 1 && fromPlugins.isEmpty() && fromCommands.isEmpty() && fromAddress.isEmpty();
+            boolean certainDone = split ? ids.size() >= MAX_PINGS : packetLevel || ids.isEmpty() || done;
             return new Verdict(String.join(", ", certain), "high confidence", String.join(", ", sources), null, certainDone, deadline,
-                ids, guess, check, certainConflict, pluginList, commandList, channelList, sbText, plain, also);
+                shownIds, skipped, shownGuess, check, certainConflict, pluginList, commandList, channelList, reused, sbText, plain, also);
         }
     }
 }

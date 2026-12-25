@@ -15,10 +15,14 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.misc.Keybind;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.protocol.game.ClientboundMapItemDataPacket;
+import net.minecraft.world.level.saveddata.maps.MapId;
 import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
 
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 
 public class CaptchaSolver extends Module {
     public enum Mode { Send, Suggest }
@@ -46,14 +50,20 @@ public class CaptchaSolver extends Module {
         .defaultValue(Keybind.fromKey(-1))
         .build());
 
-    private volatile byte[] lastMap;
+    private record Shot(byte[] colors, MapId id) {}
+
+    private static final int WAIT_TICKS = 40;
+
+    private volatile Shot lastMap;
     private volatile boolean dirty;
+    private int waitTicks;
     private boolean prevPressed;
+    private boolean reading;
     private String lastSent;
     private long lastSendAt;
 
     public CaptchaSolver() {
-        super(Hontun.CATEGORY, "captcha-solver", "Reads a map captcha (Sonar, LimboFilter and similar) and types the code for you.");
+        super(Hontun.CATEGORY, "captcha-solver", "Reads the captcha off a map and types it for you.");
         runInMainMenu = true;
     }
 
@@ -61,6 +71,7 @@ public class CaptchaSolver extends Module {
     public void onActivate() {
         lastMap = null;
         dirty = false;
+        waitTicks = 0;
         lastSent = null;
         prevPressed = false;
         CaptchaModel.get();
@@ -75,7 +86,7 @@ public class CaptchaSolver extends Module {
         if (patch.startX() != 0 || patch.startY() != 0 || patch.width() != 128 || patch.height() != 128) return;
         byte[] colors = patch.mapColors();
         if (colors == null || colors.length != 128 * 128) return;
-        lastMap = colors.clone();
+        lastMap = new Shot(colors.clone(), p.mapId());
         dirty = true;
     }
 
@@ -90,11 +101,13 @@ public class CaptchaSolver extends Module {
         boolean force = pressed && !prevPressed;
         prevPressed = pressed;
 
-        boolean hasNew = dirty;
-        dirty = false;
-        byte[] colors = lastMap;
-        if (colors == null) return;
-        if (!hasNew && !force) return;
+        if (dirty) {
+            dirty = false;
+            waitTicks = WAIT_TICKS;
+        }
+        Shot shot = lastMap;
+        if (shot == null || waitTicks <= 0 && !force) return;
+        if (waitTicks > 0) waitTicks--;
 
         CaptchaNet net = CaptchaModel.get();
         if (net == null) {
@@ -104,9 +117,21 @@ public class CaptchaSolver extends Module {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.player.connection == null) return;
 
-        if (!force && !CaptchaMap.plausibleCaptcha(colors)) return;
+        if (!force && !heldInHand(mc, shot.id()) || reading) return;
+        waitTicks = 0;
+        if (!force && !CaptchaMap.plausibleCaptcha(shot.colors())) return;
 
-        CaptchaNet.Result r = net.recognizeGray(CaptchaMap.toGray(colors, net));
+        reading = true;
+        ClientPacketListener connection = mc.player.connection;
+        CompletableFuture.supplyAsync(() -> net.recognizeGray(CaptchaMap.toGray(shot.colors(), net)))
+            .whenComplete((r, failed) -> mc.execute(() -> {
+                reading = false;
+                if (failed != null) Hontun.LOG.warn("[Hontun] captcha could not be read", failed);
+                else if (isActive() && mc.player != null && mc.player.connection == connection) solved(mc, r, force);
+            }));
+    }
+
+    private void solved(Minecraft mc, CaptchaNet.Result r, boolean force) {
         if (r.text.isEmpty()) {
             if (force) warning("Could not read a code on the map.");
             return;
@@ -124,5 +149,11 @@ public class CaptchaSolver extends Module {
         } else {
             info("Captcha guess: (highlight)%s(default) (%d%%) - type it if it is right.", r.text, pct);
         }
+    }
+
+    private static boolean heldInHand(Minecraft mc, MapId id) {
+        if (id == null || mc.player == null) return false;
+        return id.equals(mc.player.getMainHandItem().get(DataComponents.MAP_ID))
+            || id.equals(mc.player.getOffhandItem().get(DataComponents.MAP_ID));
     }
 }

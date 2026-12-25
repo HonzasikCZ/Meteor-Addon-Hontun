@@ -28,7 +28,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.List;
 
 @Mixin(EditBox.class)
-public abstract class EditBoxStyleMixin {
+public abstract class EditBoxStyleMixin implements HontunTextBox.Scrolled {
     @Shadow @Final private Font font;
     @Shadow private String value;
     @Shadow private int displayPos;
@@ -59,14 +59,25 @@ public abstract class EditBoxStyleMixin {
     }
 
     @Unique
-    private static Style hontun$mono() {
-        return Style.EMPTY.withFont(HontunFont.MONO);
+    private Style hontun$metrics() {
+        if (!HontunFont.active()) return null;
+        if ((Object) this instanceof HontunTextBox box) {
+            if (box.isMasked() && !HontunTheme.terminal()) return null;
+        } else if (!isBordered() || !formatters.isEmpty()) {
+            return null;
+        }
+        return HontunFont.style();
+    }
+
+    @Override
+    public int hontun$displayPos() {
+        return displayPos;
     }
 
     @Unique
     private String hontun$shown() {
         String rest = value.substring(Math.min(displayPos, value.length()));
-        return font.getSplitter().plainHeadByWidth(rest, getInnerWidth(), hontun$mono());
+        return font.getSplitter().plainHeadByWidth(rest, getInnerWidth(), HontunFont.style());
     }
 
     @Unique
@@ -79,24 +90,24 @@ public abstract class EditBoxStyleMixin {
     @WrapOperation(method = {"extractWidgetRenderState", "updateTextPosition", "scrollTo", "findClickedPositionInText"},
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Font;plainSubstrByWidth(Ljava/lang/String;I)Ljava/lang/String;"))
     private String hontun$fitHead(Font f, String s, int w, Operation<String> op) {
-        if (hontun$term()) return f.getSplitter().plainHeadByWidth(s, w, hontun$mono());
-        return op.call(f, s, w);
+        Style style = hontun$metrics();
+        return style != null ? f.getSplitter().plainHeadByWidth(s, w, style) : op.call(f, s, w);
     }
 
     @WrapOperation(method = "scrollTo", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/Font;plainSubstrByWidth(Ljava/lang/String;IZ)Ljava/lang/String;"))
     private String hontun$fitTail(Font f, String s, int w, boolean tail, Operation<String> op) {
-        if (!hontun$term()) return op.call(f, s, w, tail);
+        Style style = hontun$metrics();
+        if (style == null) return op.call(f, s, w, tail);
         return tail
-                ? f.getSplitter().plainTailByWidth(s, w, hontun$mono())
-                : f.getSplitter().plainHeadByWidth(s, w, hontun$mono());
+                ? f.getSplitter().plainTailByWidth(s, w, style)
+                : f.getSplitter().plainHeadByWidth(s, w, style);
     }
 
     @WrapOperation(method = {"extractWidgetRenderState", "updateTextPosition", "getScreenX"},
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Font;width(Ljava/lang/String;)I"))
     private int hontun$measure(Font f, String s, Operation<Integer> op) {
-        if (hontun$term()) return f.width(HontunFont.text(s));
-        return op.call(f, s);
+        return hontun$metrics() != null ? f.width(HontunFont.text(s)) : op.call(f, s);
     }
 
     @WrapOperation(method = "extractWidgetRenderState", at = @At(value = "INVOKE",
@@ -171,13 +182,6 @@ public abstract class EditBoxStyleMixin {
             float to = Math.min(hontun$at(shown, Mth.clamp(highlightPos - displayPos, 0, shown.length())), right);
             TerminalWidgets.selection(g, from, to, textY);
             return;
-        }
-        if (hontun$sf()) {
-            EditBox self = (EditBox) (Object) this;
-            String displayed = font.plainSubstrByWidth(value.substring(Math.min(displayPos, value.length())), getInnerWidth());
-            int rel = Mth.clamp(highlightPos - displayPos, 0, displayed.length());
-            int hx = textX + font.width(HontunFont.apply(Component.literal(displayed.substring(0, rel))));
-            x1 = Math.min(hx - 1, self.getX() + self.getWidth());
         }
         op.call(g, x0, y0, x1, y1, invert);
     }

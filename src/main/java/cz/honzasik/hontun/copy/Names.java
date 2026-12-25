@@ -1,23 +1,62 @@
 package cz.honzasik.hontun.copy;
 
 import cz.honzasik.hontun.copy.capture.Hologram;
+import cz.honzasik.hontun.copy.capture.MenuSnapshot;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 public final class Names {
     private final Set<String> used = new HashSet<>();
+    private final String reserved;
+
+    public Names() {
+        this(null);
+    }
+
+    public Names(String reserved) {
+        this.reserved = reserved;
+    }
+
+    public static List<String> menus(List<MenuSnapshot> menus) {
+        Names names = new Names();
+        List<String> out = new ArrayList<>();
+        for (MenuSnapshot m : menus) out.add(names.next(m.title().plain(), "menu"));
+        return out;
+    }
 
     public String next(String raw, String fallback) {
-        String base = clean(raw);
-        if (base.isEmpty()) base = clean(fallback);
-        if (base.isEmpty()) base = "hologram";
-        if (base.startsWith("hologram_")) base = "holo_" + base.substring("hologram_".length());
+        String base = base(raw, fallback);
         String name = base;
         int n = 2;
         while (!used.add(name.toLowerCase(Locale.ROOT))) name = base + "_" + n++;
         return name;
+    }
+
+    public String next(String raw, String fallback, int max) {
+        String base = base(raw, fallback);
+        String name = cut(base, max);
+        int n = 2;
+        while (!used.add(name.toLowerCase(Locale.ROOT))) {
+            String suffix = "_" + n++;
+            name = cut(base, max - suffix.length()) + suffix;
+        }
+        return name;
+    }
+
+    private String base(String raw, String fallback) {
+        String base = clean(raw);
+        if (base.isEmpty()) base = clean(fallback);
+        if (base.isEmpty()) base = "hologram";
+        if (base.startsWith("hologram_")) base = "holo_" + base.substring("hologram_".length());
+        return reserved != null && (base + "_").startsWith(reserved) ? "holo_" + base : base;
+    }
+
+    private static String cut(String s, int max) {
+        return s.length() > max ? s.substring(0, max) : s;
     }
 
     public String of(Hologram h) {
